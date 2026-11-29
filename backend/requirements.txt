@@ -7,15 +7,15 @@ psycopg2-binary==2.9.13
 pydantic[email]==2.14.4
 pydantic-settings==2.16.3
 PyJWT==2.15.1
-passlib[bcrypt]==1.7.4
+passlib[bcrypt]==1.9.5
 bcrypt==5.0.0
 python-multipart==0.0.34
-redis==8.1.0
+redis==8.2.0
 scikit-learn==1.9.1
 pandas==3.1.1
 numpy==2.5.5
 joblib==1.6.0
-httpx==0.28.1
+httpx==0.29.0
 # authlib 1.9.1 is the first release with every published authlib advisory fixed, so keep it at or above
 authlib==1.9.10
 # two-step secrets are encrypted with Fernet. authlib already installs it. Declared here because the app imports it directly.
@@ -24,7 +24,7 @@ cryptography>=50.0.2
 pyotp==2.12.1
 qrcode[pil]==8.2
 prometheus-fastapi-instrumentator==8.1.0
-resend==2.55.0
+resend==2.56.1
 apscheduler==3.11.3
 # python-dotenv added in v2.0 for local .env loading in scripts and evaluate.py
 python-dotenv==1.2.4
