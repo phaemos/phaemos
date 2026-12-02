@@ -9,6 +9,8 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+Moves two frontend tooling packages past their published advisories.
+
 ### Security
 
 - `minimatch` under the TypeScript lint tooling moved to 11.0.7 and `cross-spawn` to 7.1.2, past their published advisories (glob amplification and command injection on Windows when spawning batch files). Neither ships to users.
