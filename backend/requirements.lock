@@ -1425,9 +1425,9 @@ requests==2.34.2 \
     --hash=sha256:2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0 \
     --hash=sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed
     # via resend
-resend==2.56.2 \
-    --hash=sha256:09a9dbb7bd9e42cbf143d2ba1a6aa54594c8d718d1c2470d671aefa72e8550e5 \
-    --hash=sha256:b05a7b500fe3cb0dc3ab2df9d0aa2fdd521964a9c608ae097874da3602865bcc
+resend==2.56.3 \
+    --hash=sha256:2f7d75c1c9b61a8daae9a82bfbcc9bf4551e95f61d92c4336e791f5b08d970db \
+    --hash=sha256:e375adce858a5aefaa45403343dc6e162f678172acb0d3c05901e4a08b732333
     # via -r requirements.txt
 scikit-learn==1.9.1 \
     --hash=sha256:09f4d73049cd63575157f6b1060e06a8c83a4bd3488dbfaeedf35ccba7aad712 \
