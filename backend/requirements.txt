@@ -24,7 +24,7 @@ cryptography>=51.0.0
 pyotp==2.12.4
 qrcode[pil]==8.2
 prometheus-fastapi-instrumentator==8.1.0
-resend==2.56.2
+resend==2.56.3
 apscheduler==3.11.3
 # python-dotenv added in v2.0 for local .env loading in scripts and evaluate.py
 python-dotenv==1.2.4
