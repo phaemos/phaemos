@@ -21,10 +21,10 @@
     "deploy": "WRANGLER_SEND_METRICS=false wrangler deploy"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.9",
+    "@biomejs/biome": "2.6.10",
     "@types/node": "26.6.11",
     "smol-toml": "1.9.1",
     "typescript": "7.0.2",
-    "wrangler": "4.168.0"
+    "wrangler": "4.170.0"
   }
 }
