@@ -20,7 +20,7 @@ httpx==0.29.0
 authlib==1.9.11
 # two-step secrets are encrypted with Fernet. authlib already installs it. Declared here because the app imports it directly.
 # This is a lower bound for now. Pin an exact version after the first install as the other lines are. Check the advisories then.
-cryptography>=50.0.2
+cryptography>=51.0.0
 pyotp==2.12.4
 qrcode[pil]==8.2
 prometheus-fastapi-instrumentator==8.1.0
