@@ -11,22 +11,22 @@
     "test": "node --test 'lib/**/*.test.mts'"
   },
   "dependencies": {
-    "@marsidev/react-turnstile": "^1.6.3",
+    "@marsidev/react-turnstile": "^1.6.4",
     "@vercel/analytics": "^2.0.1",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "clsx": "^2.1.1",
-    "next": "16.4.6",
+    "next": "16.5.0",
     "react": "^19",
     "react-dom": "^19",
     "react-markdown": "^10.1.0",
-    "recharts": "^3.11.1",
-    "tailwind-merge": "^3.7.1"
+    "recharts": "^3.11.3",
+    "tailwind-merge": "^3.7.3"
   },
   "overrides": {
     "@typescript-eslint/typescript-estree": {
       "minimatch": "^11.0.7"
     },
-    "postcss": "8.5.33",
+    "postcss": "8.5.34",
     "postcss-selector-parser": "^7.1.6",
     "sharp": "^0.35.5",
     "source-map-js": "^1.2.2"
@@ -38,8 +38,8 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.4.6",
-    "postcss": "8.5.33",
+    "eslint-config-next": "16.5.0",
+    "postcss": "8.5.34",
     "tailwindcss": "^4.3.3",
     "typescript": "^6.0.3"
   }
