@@ -159,8 +159,9 @@ updates:
     commit-message:
       prefix: "chore"
 
-  # Docker images in the deployment stack
-  - package-ecosystem: "docker"
+  # Docker images in the deployment stack. They live in the compose files, which the "docker"
+  # ecosystem does not read: it only looks for Dockerfiles and Kubernetes manifests.
+  - package-ecosystem: "docker-compose"
     directory: "/infra"
     schedule:
       interval: monthly
