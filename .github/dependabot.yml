@@ -1,5 +1,5 @@
 # dependabot configuration.
-# checks for outdated dependencies every Sunday at 18:00 UK time and opens a pull request for each
+# checks for outdated dependencies on the first day of each month at 18:00 UK time and opens a pull request for each
 # update so dependency upgrades are reviewed rather than applied silently.
 
 version: 2
@@ -9,8 +9,7 @@ updates:
   - package-ecosystem: "pip"
     directory: "/backend"
     schedule:
-      interval: weekly
-      day: sunday
+      interval: monthly
       time: "18:00"
       timezone: Europe/London
     open-pull-requests-limit: 5
@@ -36,8 +35,7 @@ updates:
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
-      interval: weekly
-      day: sunday
+      interval: monthly
       time: "18:00"
       timezone: Europe/London
     open-pull-requests-limit: 5
@@ -65,8 +63,7 @@ updates:
   - package-ecosystem: "pip"
     directory: "/discord"
     schedule:
-      interval: weekly
-      day: sunday
+      interval: monthly
       time: "18:00"
       timezone: Europe/London
     open-pull-requests-limit: 5
@@ -86,8 +83,7 @@ updates:
   - package-ecosystem: "npm"
     directory: "/discord/worker"
     schedule:
-      interval: weekly
-      day: sunday
+      interval: monthly
       time: "18:00"
       timezone: Europe/London
     open-pull-requests-limit: 5
@@ -107,8 +103,7 @@ updates:
   - package-ecosystem: "cargo"
     directory: "/edge"
     schedule:
-      interval: weekly
-      day: sunday
+      interval: monthly
       time: "18:00"
       timezone: Europe/London
     open-pull-requests-limit: 5
@@ -128,8 +123,7 @@ updates:
   - package-ecosystem: "pip"
     directory: "/client/python"
     schedule:
-      interval: weekly
-      day: sunday
+      interval: monthly
       time: "18:00"
       timezone: Europe/London
     open-pull-requests-limit: 5
@@ -149,8 +143,7 @@ updates:
   - package-ecosystem: "gomod"
     directory: "/client/go"
     schedule:
-      interval: weekly
-      day: sunday
+      interval: monthly
       time: "18:00"
       timezone: Europe/London
     open-pull-requests-limit: 5
@@ -170,8 +163,7 @@ updates:
   - package-ecosystem: "docker"
     directory: "/infra"
     schedule:
-      interval: weekly
-      day: sunday
+      interval: monthly
       time: "18:00"
       timezone: Europe/London
     open-pull-requests-limit: 5
@@ -191,8 +183,7 @@ updates:
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: weekly
-      day: sunday
+      interval: monthly
       time: "18:00"
       timezone: Europe/London
     open-pull-requests-limit: 5
