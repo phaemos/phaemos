@@ -22,3 +22,7 @@ The simulation found a real fault: a reversed supply could pull GPIO39 below its
 | --- | --- |
 | ![The board from above](../images/esp32-node-rev-a-top.png) | ![The underside of the board](../images/esp32-node-rev-a-bottom.png) |
 | Top | Underside |
+| ![The board from the other side](../images/esp32-node-rev-a-angle-back.png) | ![The board seen from its front edge](../images/esp32-node-rev-a-front.png) |
+| From the other side | Front edge |
+| ![The underside of the board at an angle](../images/esp32-node-rev-a-angle-under.png) | |
+| Underside, at an angle | |

@@ -22,5 +22,9 @@ Before ordering, we confirm the board we hold is a genuine Pico 2 W, which the l
 | --- | --- |
 | ![The board from above](../images/pico-w-node-rev-a-top.png) | ![The underside of the board](../images/pico-w-node-rev-a-bottom.png) |
 | Top | Underside |
+| ![The board from the other side](../images/pico-w-node-rev-a-angle-back.png) | ![The board seen from its front edge](../images/pico-w-node-rev-a-front.png) |
+| From the other side | Front edge |
+| ![The underside of the board at an angle](../images/pico-w-node-rev-a-angle-under.png) | |
+| Underside, at an angle | |
 | ![The printed case](../images/pico-w-node-case-rev-a.png) | ![The printed case from above](../images/pico-w-node-case-rev-a-top.png) |
 | Case, designed and not yet printed | Case, top |

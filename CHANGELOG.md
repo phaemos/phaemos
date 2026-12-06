@@ -15,6 +15,10 @@ Moves two frontend tooling packages past their published advisories.
 
 - `minimatch` under the TypeScript lint tooling moved to 11.0.7 and `cross-spawn` to 7.1.2, past their published advisories (glob amplification and command injection on Windows when spawning batch files). Neither ships to users.
 
+### Changed
+
+- The pictures of the four node boards in `hardware/images/` show every part, with the makers' own shapes for the plug-in modules. Each board page gains three more views: from the other side, from the front edge and the underside at an angle.
+
 ## [2.7.0] - 2026-11-27
 
 Publishes a signed backend image on each release, halves the CI time, keeps the parts inventory to one public list and trims the docs to what a user or a self-hoster needs.
