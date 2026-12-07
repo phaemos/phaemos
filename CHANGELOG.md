@@ -17,6 +17,7 @@ Moves two frontend tooling packages past their published advisories.
 
 ### Changed
 
+- The stack runs PostgreSQL 19. Both compose files mount the database volume at `/var/lib/postgresql`, where the image keeps its data from PostgreSQL 18 on. CI tests against the same image. A stack with data from PostgreSQL 15 needs `pg_upgrade` or a dump and restore before it moves.
 - The pictures of the four node boards in `hardware/images/` show every part, with the makers' own shapes for the plug-in modules. Each board page gains three more views: from the other side, from the front edge and the underside at an angle.
 
 ## [2.7.0] - 2026-11-27

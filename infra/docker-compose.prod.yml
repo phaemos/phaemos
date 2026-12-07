@@ -69,7 +69,7 @@ x-backend-image: &backend-image
 
 services:
   db:
-    # postgres:15 at the digest below. Refresh with the steps in docs/deployment.md
+    # postgres:19 at the digest below. Refresh with the steps in docs/deployment.md
     image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     <<: *hardening
     # the image's own entrypoint starts as root and hands the data folder to the postgres
@@ -122,7 +122,9 @@ services:
       - log_disconnections=off
     # no published port: only containers on the compose network reach the database
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # one mount at /var/lib/postgresql, as the image expects from PostgreSQL 18 on: it keeps the
+      # data in a folder named after the major version and refuses to start with a mount at .../data
+      - postgres_data:/var/lib/postgresql
     # the socket folder and the scratch space are memory only and vanish with the container
     tmpfs:
       - /run/postgresql:uid=999,gid=999,mode=0755,size=1m

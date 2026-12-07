@@ -19,7 +19,9 @@ services:
     ports:
       - '127.0.0.1:5432:5432'
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # one mount at /var/lib/postgresql, as the image expects from PostgreSQL 18 on: it keeps the
+      # data in a folder named after the major version and refuses to start with a mount at .../data
+      - postgres_data:/var/lib/postgresql
 
   redis:
     image: redis:7-alpine

@@ -32,7 +32,7 @@ flowchart TB
     end
 
     subgraph STORE["Storage"]
-        DB[("PostgreSQL 15")]
+        DB[("PostgreSQL 19")]
         REDIS[("Redis 7")]
     end
 
@@ -289,7 +289,7 @@ Outside `/api/v1`, `GET /` answers liveness checks and `GET /status` reports `op
 
 ## Storage
 
-- **PostgreSQL 15** holds devices, telemetry, alerts, rules, tickets, users, webhooks, maintenance windows and the audit log. The schema is built from the numbered SQL files in `backend/migrations/`.
+- **PostgreSQL 19** holds devices, telemetry, alerts, rules, tickets, users, webhooks, maintenance windows and the audit log. The schema is built from the numbered SQL files in `backend/migrations/`.
 - **Redis 7** runs in the Compose stack and is part of the `/status` check. WebSocket fan-out and rate limits currently live inside the API process, so a deployment with several API workers would move both onto Redis.
 
 ## Dashboard
