@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# starts a throwaway PostgreSQL 15 container for a CI job and waits until it accepts
+# starts a throwaway PostgreSQL 19 container for a CI job and waits until it accepts
 # connections. The image is pulled on its own so a transient registry timeout can be retried:
 # a service container starts before any step and cannot be retried.
 #
@@ -12,8 +12,8 @@ set -euo pipefail
 
 # the image is named by digest as well as tag. The tag says what we meant and the digest says what we
 # get, so a moved tag cannot change the database a job runs. To refresh it:
-# docker buildx imagetools inspect postgres:15
-IMAGE="postgres:15@sha256:8cf673eb99f8b9042c9078ee4ca0e775428c77097e9d999bfc9ba4b4347f5733"
+# docker buildx imagetools inspect postgres:19
+IMAGE="postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e"
 
 name="${1:-postgres}"
 database="${2:-phaemos_test}"

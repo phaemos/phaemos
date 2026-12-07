@@ -10,7 +10,7 @@ FastAPI application - telemetry ingestion, alert rules, tickets, ML anomaly dete
 ## Prerequisites
 
 - Python 3.11+
-- PostgreSQL 15
+- PostgreSQL 19
 - Redis 7
 - Docker + Docker Compose (optional, recommended)
 

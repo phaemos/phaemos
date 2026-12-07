@@ -11,7 +11,7 @@ The limits below are planned estimates. We have not measured them.
 | Layer | Current setup | Practical limit |
 | --- | --- | --- |
 | Backend | 1 FastAPI process, Uvicorn, 1 VPS | ~500 concurrent WebSocket connections, ~2,000 req/min |
-| Database | PostgreSQL 15, single container | ~100 concurrent connections before lock contention |
+| Database | PostgreSQL 19, single container | ~100 concurrent connections before lock contention |
 | Cache | Redis 7, single container | Single point of failure; fine up to ~10,000 ops/sec |
 | Frontend | Vercel (auto-scales) | No limit at current pricing tier |
 | Telemetry ingest | One backend process handling all POSTs | ~200 devices posting every 5 seconds |

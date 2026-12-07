@@ -309,13 +309,13 @@ Every container drops all Linux capabilities, cannot gain any (`no-new-privilege
 The digest makes sure the droplet runs the image we tested and not whatever the tag points at today. To move to a newer build of the same tag, on a machine that can run Docker:
 
 ```bash
-docker pull postgres:15
-docker image inspect postgres:15 --format '{{index .RepoDigests 0}}'
+docker pull postgres:19
+docker image inspect postgres:19 --format '{{index .RepoDigests 0}}'
 docker pull redis:7-alpine
 docker image inspect redis:7-alpine --format '{{index .RepoDigests 0}}'
 ```
 
-Put each printed `name@sha256:...` after the tag in `infra/docker-compose.prod.yml` (for example `postgres:15@sha256:...`), try it on a copy of the stack, then release it as a signed tag. `docker buildx imagetools inspect postgres:15` prints the current digest without pulling. Do this every month or after a security notice, because a pinned image no longer picks up fixes by itself.
+Put each printed `name@sha256:...` after the tag in `infra/docker-compose.prod.yml` (for example `postgres:19@sha256:...`), try it on a copy of the stack, then release it as a signed tag. `docker buildx imagetools inspect postgres:15` prints the current digest without pulling. Do this every month or after a security notice, because a pinned image no longer picks up fixes by itself.
 
 ### How the schema is created and changed
 

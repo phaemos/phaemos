@@ -7,7 +7,7 @@ The PHAEMOS runtime stack: Docker Compose for development and for the production
 
 | Path | Contents |
 |---|---|
-| `docker-compose.yml` | The development stack: PostgreSQL 15, Redis 7, the FastAPI backend and the Next.js dashboard |
+| `docker-compose.yml` | The development stack: PostgreSQL 19, Redis 7, the FastAPI backend and the Next.js dashboard |
 | `docker-compose.prod.yml` | The production stack for one small droplet: database, Redis and backend only. Images pinned by digest, every container with all capabilities dropped, a read-only root, process, memory and CPU limits, a Redis password and a limited database login for the API |
 | `nginx/api.phaemos.com.conf` | The complete Nginx site for the API: TLS, HSTS, request and body limits, slow-client timers and the refusal of unknown host names. Certbot only issues the certificate |
 | `logrotate/phaemos-nginx` | The log rotation rule that keeps the Nginx logs for 14 days, installed to `/etc/logrotate.d/nginx` |
@@ -56,7 +56,7 @@ The development stack reads its signing key from `infra/.env.dev`, which `make d
 
 ### Refreshing the pinned images
 
-The production file pins `postgres:15` and `redis:7-alpine` by tag and digest. To move to a newer build of the same tag: `docker pull postgres:15`, then `docker image inspect postgres:15 --format '{{index .RepoDigests 0}}'` and put the printed `postgres@sha256:...` digest after the tag in `docker-compose.prod.yml`. Do the same for Redis. Run the stack on a copy first, then deploy from a signed tag. `docker buildx imagetools inspect postgres:15` prints the current digest without pulling.
+The production file pins `postgres:19` and `redis:7-alpine` by tag and digest. To move to a newer build of the same tag: `docker pull postgres:19`, then `docker image inspect postgres:19 --format '{{index .RepoDigests 0}}'` and put the printed `postgres@sha256:...` digest after the tag in `docker-compose.prod.yml`. Do the same for Redis. Run the stack on a copy first, then deploy from a signed tag. `docker buildx imagetools inspect postgres:15` prints the current digest without pulling.
 
 ## Licence
 
