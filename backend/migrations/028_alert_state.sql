@@ -48,17 +48,20 @@ WHERE EXISTS (
     WHERE table_schema = current_schema() AND table_name = 'alerts' AND column_name = 'resolved' AND is_nullable = 'YES'
 ) \gexec
 
+-- every guard below asks for the CHECK constraint by type as well as by name. From PostgreSQL 18 a NOT NULL
+-- column has a pg_constraint row of its own and its default name is alerts_resolved_not_null too, so a guard
+-- by name alone would take the column's own constraint for the temporary one and drop it
 SELECT $q$ ALTER TABLE alerts ADD CONSTRAINT alerts_resolved_not_null CHECK (resolved IS NOT NULL) NOT VALID $q$
 WHERE EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = current_schema() AND table_name = 'alerts' AND column_name = 'resolved' AND is_nullable = 'YES'
 ) AND NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'alerts_resolved_not_null' AND conrelid = 'alerts'::regclass
+    SELECT 1 FROM pg_constraint WHERE conname = 'alerts_resolved_not_null' AND contype = 'c' AND conrelid = 'alerts'::regclass
 ) \gexec
 
 SELECT $q$ ALTER TABLE alerts VALIDATE CONSTRAINT alerts_resolved_not_null $q$
 WHERE EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'alerts_resolved_not_null' AND conrelid = 'alerts'::regclass AND NOT convalidated
+    SELECT 1 FROM pg_constraint WHERE conname = 'alerts_resolved_not_null' AND contype = 'c' AND conrelid = 'alerts'::regclass AND NOT convalidated
 ) \gexec
 
 SELECT $q$ ALTER TABLE alerts ALTER COLUMN resolved SET NOT NULL, ALTER COLUMN resolved SET DEFAULT FALSE $q$
@@ -66,12 +69,12 @@ WHERE EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = current_schema() AND table_name = 'alerts' AND column_name = 'resolved' AND is_nullable = 'YES'
 ) AND EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'alerts_resolved_not_null' AND conrelid = 'alerts'::regclass AND convalidated
+    SELECT 1 FROM pg_constraint WHERE conname = 'alerts_resolved_not_null' AND contype = 'c' AND conrelid = 'alerts'::regclass AND convalidated
 ) \gexec
 
 SELECT $q$ ALTER TABLE alerts DROP CONSTRAINT alerts_resolved_not_null $q$
 WHERE EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = 'alerts_resolved_not_null' AND conrelid = 'alerts'::regclass
+    SELECT 1 FROM pg_constraint WHERE conname = 'alerts_resolved_not_null' AND contype = 'c' AND conrelid = 'alerts'::regclass
 ) AND EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = current_schema() AND table_name = 'alerts' AND column_name = 'resolved' AND is_nullable = 'NO'
