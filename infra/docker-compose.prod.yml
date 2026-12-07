@@ -70,7 +70,7 @@ x-backend-image: &backend-image
 services:
   db:
     # postgres:15 at the digest below. Refresh with the steps in docs/deployment.md
-    image: postgres:15@sha256:10f9e886f772e9d6484350b043bcf990ead67ae5d9988ddce265d72a299055d5
+    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
     <<: *hardening
     # the image's own entrypoint starts as root and hands the data folder to the postgres
     # user. Starting as that user already skips the step, so no capability is needed. An

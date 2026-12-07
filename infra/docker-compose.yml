@@ -8,7 +8,7 @@ name: phaemos
 
 services:
   db:
-    image: postgres:15
+    image: postgres:19
     restart: unless-stopped
     environment:
       POSTGRES_DB: phaemos
