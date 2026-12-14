@@ -150,7 +150,7 @@ jobs:
         with:
           # the same patched toolchain as the release. go.mod's own version (1.24) is the oldest
           # that may build the code and its standard library has known vulnerabilities
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache: false
 
       - name: Install govulncheck

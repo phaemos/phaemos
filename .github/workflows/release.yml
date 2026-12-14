@@ -150,7 +150,7 @@ jobs:
           # go.mod names the oldest Go that may build the code (1.24). A release is built with a
           # patched toolchain instead, because the standard library is compiled into the binary
           # and the 1.24 line has known vulnerabilities. Raise it when govulncheck says so
-          go-version: "1.27.4"
+          go-version: "1.27.5"
           cache: false
 
       - name: Build and archive

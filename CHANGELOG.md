@@ -9,11 +9,13 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Moves two frontend tooling packages past their published advisories.
+Moves the edge gateway, `phaemosctl` and two frontend tooling packages past their published advisories.
 
 ### Security
 
 - `minimatch` under the TypeScript lint tooling moved to 11.0.7 and `cross-spawn` to 7.1.2, past their published advisories (glob amplification and command injection on Windows when spawning batch files). Neither ships to users.
+- `serde_json` in the edge gateway moved to 1.0.157, past RUSTSEC-2026-0649, RUSTSEC-2026-0650 and RUSTSEC-2026-0659. The worst of them is a stack overflow when parsing untrusted input. `serde` moved to 1.0.230 because 1.0.229 was withdrawn.
+- `phaemosctl` is built, tested and audited with Go 1.27.5, past four standard library advisories its code can reach: GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
 
 ### Changed
 
