@@ -662,6 +662,9 @@ git checkout vX.Y.Z
 bash infra/scripts/deploy.sh
 ```
 
+> [!IMPORTANT]
+> Moving from 2.7.0 or earlier to 2.8.0 needs the steps in [Move the database to PostgreSQL 19](#move-the-database-to-postgresql-19-once-for-280) first.
+
 Deploy a signed release tag only (Section 6). `deploy.sh` refuses anything else. It makes sure the API's database login exists, runs the schema job and applies any new file in `backend/migrations/` first, then rebuilds the image, restarts what changed and checks `/status`, the environment and the running Nginx configuration. Take a backup first when the release carries a migration. A kernel update is applied by unattended upgrades but only takes effect after a reboot: when `/var/run/reboot-required` exists, run `sudo reboot` at a quiet time. The stack comes back on its own because every container restarts unless stopped.
 
 ### Run the API as an unprivileged user (once, on an existing droplet)
@@ -689,6 +692,76 @@ A droplet that was set up before these changes runs the API as the database owne
 4. Confirm that `rolsuper` is `f` for the API's login: `pc exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "select rolname, rolsuper from pg_roles where rolname = '"'"'$POSTGRES_APP_USER'"'"'"'` (the `sh -c` makes the container's own variables apply, not your shell's).
 5. Rotate `SECRET_KEY` (see "Rotating `SECRET_KEY`" below, which keeps the stored secrets readable) and the database owner's password, since an API that ran as the owner held both in its environment.
 6. The compose file now has two networks, `data` (internal, no route out) and `edge`. An old droplet still has the single `internal` network with the same address range, so run `pc down` once (it keeps the volumes) before the first deploy of this version or the new `edge` network will clash with it.
+
+### Move the database to PostgreSQL 19 (once, for 2.8.0)
+
+PHAEMOS 2.8.0 runs PostgreSQL 19. 2.7.0 and earlier ran PostgreSQL 15 and the new version cannot read the old version's files. A deploy that skips these steps stops with `container phaemos-prod-db-1 is unhealthy` and changes nothing: PostgreSQL 19 finds the old files and refuses to start.
+
+The steps back the data up, set the old files aside and load the backup into a new database. The API is down from step 1 to step 6, so pick a quiet time. An edge gateway keeps its readings on disk and sends them afterwards. A board that posts straight to the API loses the readings it takes in between. You need the age private key (Section 14) and free disk space for a second copy of the database: check with `df -h` and `docker system df -v`.
+
+1. Still on 2.7.0, stop the API, so nothing is written after the backup and take the backup. Copy the new file off the server before you go on:
+
+   ```bash
+   cd /home/deploy/phaemos
+   pc stop backend
+   bash infra/scripts/backup.sh
+   ls -lt ~/backups | head -3
+   ```
+
+2. Take the stack down and copy the old database files to a volume of their own. This copy is the way back:
+
+   ```bash
+   pc down
+   docker volume create phaemos-prod_postgres_data_pg15
+   docker run --rm -v phaemos-prod_postgres_data:/from:ro -v phaemos-prod_postgres_data_pg15:/to alpine cp -a /from/. /to/
+   docker run --rm -v phaemos-prod_postgres_data_pg15:/to:ro alpine cat /to/PG_VERSION
+   ```
+
+   The last command must print `15`. Do not go on until it does.
+3. Remove the original volume, so PostgreSQL 19 starts with an empty one:
+
+   ```bash
+   docker volume rm phaemos-prod_postgres_data
+   ```
+
+4. Verify the `v2.8.0` tag (Section 6), check it out and deploy. The database is empty, so this makes a new stack with no accounts in it yet:
+
+   ```bash
+   git fetch --tags
+   git checkout v2.8.0
+   bash infra/scripts/deploy.sh
+   ```
+
+5. Load the backup from step 1. Follow "Restore" in Section 14 for the private key and for `tmux`:
+
+   ```bash
+   bash infra/scripts/restore.sh ~/backups/phaemos-DATE.sql.gz.age /dev/shm/restore.key
+   shred -u /dev/shm/restore.key
+   ```
+
+6. Record the new hash of migration 028 and deploy once more. 2.8.0 edits that file so a first install works on PostgreSQL 19. Your database already has what it does, so nothing has to run again. Without this command the deploy stops with `REFUSED: 028_alert_state.sql was applied here`:
+
+   ```bash
+   bash infra/scripts/migrate.sh --rehash 028_alert_state.sql
+   bash infra/scripts/deploy.sh
+   ```
+
+7. Sign in and check that your machines are there and that new readings arrive. Then run `bash infra/scripts/backup.sh`, so the newest backup comes from PostgreSQL 19.
+
+Keep the old copy for a week or two, then delete it with `docker volume rm phaemos-prod_postgres_data_pg15`.
+
+**To go back to 2.7.0**, put the old copy in place and deploy the old tag. Readings taken since the move are not in it:
+
+```bash
+pc down
+docker volume rm phaemos-prod_postgres_data
+docker volume create phaemos-prod_postgres_data
+docker run --rm -v phaemos-prod_postgres_data_pg15:/from:ro -v phaemos-prod_postgres_data:/to alpine cp -a /from/. /to/
+git checkout v2.7.0
+bash infra/scripts/deploy.sh
+```
+
+A development stack has its own shorter steps in [development.md](development.md#move-a-development-database-to-postgresql-19).
 
 ### Rotating `SECRET_KEY`
 
