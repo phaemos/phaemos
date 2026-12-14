@@ -56,7 +56,7 @@ GitHub shows a tag as verified when its signature matches a signing key register
 | `ci-alert` | a job failed on a push to `main` or the weekly run of `phaemos/phaemos` | runs `discord/relay/post.py --ci-failure`. The alert holds the run number and a link and nothing from a log. It never runs for a pull request or a fork |
 | `CI passed` | always | the single required check |
 
-`go.mod` says `go 1.24` and the workflows build with Go 1.27.4. The two differ on purpose: the `go` line is the oldest language version the module may be built with and a build with a newer toolchain is allowed. The release and the audit use a patched toolchain because the standard library is compiled into the binary and the 1.24 line has known vulnerabilities. The module does not need 1.27 to compile.
+`go.mod` says `go 1.24` and the workflows build with Go 1.27.5. The two differ on purpose: the `go` line is the oldest language version the module may be built with and a build with a newer toolchain is allowed. The release and the audit use a patched toolchain because the standard library is compiled into the binary and the 1.24 line has known vulnerabilities. The module does not need 1.27 to compile.
 
 The gitleaks binary in `gitleaks-scan.yml` is pinned to a version and to the SHA-256 from that release's own checksums file. A download that does not match stops the job. Change the two together.
 
@@ -81,7 +81,7 @@ The scan reads only what is committed. It does not find a secret that is split a
 | Python | `pip-audit` 2.10.1 | `backend/requirements.lock`, which is what the production image installs | Any known vulnerability. `pip-audit` has no severity filter. The lock holds only what ships so each finding is one to read the same day |
 | Node | `npm audit` (the npm that ships with Node 24) | `frontend/package-lock.json` and `discord/worker/package-lock.json`, production packages only | High and critical. Packages that only build or test the code are not in the gate. Moderate and low findings reach the issue that `biweekly-security-issue.yml` opens |
 | Rust | `cargo-audit` 0.23.0 | `edge/Cargo.lock` | Any advisory that names a vulnerability. Warnings (unmaintained or yanked crates) are printed and do not fail |
-| Go | `govulncheck` 1.10.0 | `client/go` | Only a vulnerable function the code can actually reach, which is what `govulncheck` reports. The audit and the release build use Go 1.27.4 and not the 1.24 that `go.mod` names. The standard library is compiled into the binary and the 1.24 line has known vulnerabilities |
+| Go | `govulncheck` 1.10.0 | `client/go` | Only a vulnerable function the code can actually reach, which is what `govulncheck` reports. The audit and the release build use Go 1.27.5 and not the 1.24 that `go.mod` names. The standard library is compiled into the binary and the 1.24 line has known vulnerabilities |
 
 The reasoning: a gate that fails on every low finding gets ignored or switched off. A gate that fails on nothing is decoration. We fail on what is exploitable (Go), on what ships (Python and Rust) and on high and critical (Node). The weekly run in `audit.yml` finds new advisories in code nobody has touched. A finding in a package the code cannot reach can be set aside in the tool's own ignore list with a comment that says why and when to look again.
 
@@ -103,7 +103,7 @@ What it builds:
 
 | File | Notes |
 | --- | --- |
-| `phaemosctl_X.Y.Z_{linux,darwin,windows}_{amd64,arm64}` (`.tar.gz`, `.zip` for Windows) | One runner cross-compiles all six. `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w -buildid= -X .../cli.Version=X.Y.Z"` and a Go toolchain pinned to 1.27.4 |
+| `phaemosctl_X.Y.Z_{linux,darwin,windows}_{amd64,arm64}` (`.tar.gz`, `.zip` for Windows) | One runner cross-compiles all six. `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w -buildid= -X .../cli.Version=X.Y.Z"` and a Go toolchain pinned to 1.27.5 |
 | `phaemos-edge_X.Y.Z_linux_{amd64,arm64}.tar.gz` | Built natively on an amd64 and an arm64 runner and not cross-compiled, because the HTTP client's TLS library has C code that needs the matching toolchain. The amd64 runner is Ubuntu 22.04 to keep the glibc requirement low |
 | `phaemos_client-X.Y.Z.tar.gz` and `phaemos_client-X.Y.Z-py3-none-any.whl` | Built with pinned `build` and `setuptools` |
 | `SHA256SUMS` | One line for every file above, sorted by name. It is written outside the folder and moved in, because writing it in place races |
@@ -206,7 +206,7 @@ A tag such as `v4` can be moved by whoever controls the action's repository so a
 | Actions | Full commit and a version comment (above) |
 | Python build tools in the release (`build`, `setuptools`, `packaging`, `pyproject-hooks`) | A hashed file, `infra/scripts/release-build-requirements.txt`, installed with `--require-hashes` |
 | Rust compiler for the edge gateway | `edge/rust-toolchain.toml` (1.99.1) for the release, CI and local builds |
-| Go toolchain for the release, audit and script tests | Exact version 1.27.4 in the workflow |
+| Go toolchain for the release, audit and script tests | Exact version 1.27.5 in the workflow |
 | `cargo-audit`, `govulncheck`, `pip-audit`, `ruff`, `pytest`, `platformio`, `actionlint-py`, `shellcheck-py`, `pip-tools` | Exact version, no hashes. `go install` is checked by `go.sum` and the Go checksum database and `cargo install --locked` uses the crate's lock file |
 | gitleaks | Version and SHA-256 of the archive, checked before it runs |
 | PostgreSQL in CI | Image tag and digest |
