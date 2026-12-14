@@ -9,7 +9,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Moves the edge gateway, `phaemosctl` and two frontend tooling packages past their published advisories.
+## [2.8.0] - 2026-12-14
+
+Moves the stack to PostgreSQL 19 and takes the edge gateway and `phaemosctl` past their published security advisories.
+
+**Before you upgrade from 2.7.0 or earlier:** the database needs a one-time move from PostgreSQL 15 to 19. Follow [Move the database to PostgreSQL 19](https://github.com/phaemos/phaemos/blob/v2.8.0/docs/deployment.md#move-the-database-to-postgresql-19-once-for-280) or the [shorter steps for a development stack](https://github.com/phaemos/phaemos/blob/v2.8.0/docs/development.md#move-a-development-database-to-postgresql-19). A deploy without them stops and leaves your data as it was. `phaemosctl`, the edge gateway and the Python client need no steps.
 
 ### Security
 
@@ -19,7 +23,8 @@ Moves the edge gateway, `phaemosctl` and two frontend tooling packages past thei
 
 ### Changed
 
-- The stack runs PostgreSQL 19. Both compose files mount the database volume at `/var/lib/postgresql`, where the image keeps its data from PostgreSQL 18 on. CI tests against the same image. A stack with data from PostgreSQL 15 needs `pg_upgrade` or a dump and restore before it moves.
+- The stack runs PostgreSQL 19. Both compose files mount the database volume at `/var/lib/postgresql`, where the image keeps its data from PostgreSQL 18 on. CI tests against the same image. The upgrade steps above move the data across and say how to go back. We ran them from 2.7.0 on a stack with 60,000 readings and every table came through unchanged.
+- Migration 028 asks for its temporary constraint by type, so a first install on PostgreSQL 19 keeps the `NOT NULL` on `alerts.resolved`. A database that already ran the old file records the new one with `migrate.sh --rehash`, which is one of the upgrade steps.
 - The pictures of the four node boards in `hardware/images/` show every part, with the makers' own shapes for the plug-in modules. Each board page gains three more views: from the other side, from the front edge and the underside at an angle.
 
 ## [2.7.0] - 2026-11-27

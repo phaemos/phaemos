@@ -33,6 +33,33 @@ Without Make, `docker compose up --build` starts the whole stack. The root `dock
 
 The dashboard image is built from the repository root and the development compose file passes `LEGAL_PLACEHOLDERS=allow` to it, so a legal page that still holds a placeholder does not stop `docker compose up --build`. A production image is built without that value and stops while a placeholder is open: `docker build -f frontend/Dockerfile -t phaemos-frontend .`. Set `LEGAL_PLACEHOLDERS=fail` in your shell to make the compose build strict as well.
 
+## Move a development database to PostgreSQL 19
+
+2.8.0 moves the development stack from PostgreSQL 15 to 19, which cannot read the old files. The `db` container stops with `there appears to be PostgreSQL data in: /var/lib/postgresql` until you do one of these.
+
+**Start again**, if you do not need the data. Then run `make migrate` and `make seed`:
+
+```bash
+docker compose down -v
+make dev
+```
+
+**Keep the data.** Dump it before you pull the new version:
+
+```bash
+docker compose exec -T db pg_dump -U postgres -d phaemos --no-owner > ~/phaemos-dev.sql
+docker compose down
+docker volume rm phaemos_postgres_data
+git pull
+docker compose up -d db
+until docker compose exec -T db pg_isready -h 127.0.0.1 -U postgres -d phaemos; do sleep 1; done
+docker compose exec -T db psql -v ON_ERROR_STOP=1 -q -U postgres -d phaemos < ~/phaemos-dev.sql
+bash infra/scripts/migrate.sh dev --rehash 028_alert_state.sql
+make migrate
+```
+
+The dump holds password hashes and device keys in clear. Delete it once the new database works. If you have already pulled, check out `v2.7.0` first to make the dump.
+
 ## Sign in for the first time
 
 The dashboard has no sign-up page. In development registration is open, so register an account through the API.
