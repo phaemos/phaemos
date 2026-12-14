@@ -7,8 +7,6 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [Unreleased]
-
 ## [2.8.0] - 2026-12-14
 
 Moves the stack to PostgreSQL 19 and takes the edge gateway and `phaemosctl` past their published security advisories.
