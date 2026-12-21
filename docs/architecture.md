@@ -79,7 +79,7 @@ sequenceDiagram
     A->>D: Save the reading with its score and anomaly flag and the node's health fields
     A->>R: Check the device's rules, skipped during a maintenance window
     R-->>A: Alerts for every rule that fires
-    A->>D: A sustained spell of anomalous readings (most of two minutes) raises one alert and opens a ticket; a calmer five minutes clear it
+    A->>D: A sustained spell of anomalous readings (most of two minutes) raises one alert and opens a ticket. A calmer five minutes clear it
     Note over R: Each alert goes to the webhooks and email.<br/>Warning and critical alerts also go to Discord.<br/>Critical alerts also send an SMS.<br/>All of these run after the response is sent.
     A-->>W: Broadcast the reading over WebSocket
     W->>A: Poll /telemetry/{device_id}/latest every 5 s as a fallback
