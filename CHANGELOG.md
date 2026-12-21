@@ -7,6 +7,18 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+Moves one frontend package past a published advisory and repairs a diagram in the architecture guide.
+
+### Security
+
+- `semver` under `sharp` in the dashboard moved to 7.8.6, past GHSA-rfgr-cjwv-66j6 (a slow regular expression when parsing version ranges). The dashboard never parses a range from user input.
+
+### Fixed
+
+- The "Ingesting a reading" sequence diagram in `docs/architecture.md` renders again. A semicolon inside a message ended the statement early, so the page showed a parse error in place of the diagram.
+
 ## [2.8.0] - 2026-12-14
 
 Moves the stack to PostgreSQL 19 and takes the edge gateway and `phaemosctl` past their published security advisories.
