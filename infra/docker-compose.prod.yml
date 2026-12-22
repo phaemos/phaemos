@@ -71,7 +71,7 @@ x-backend-image: &backend-image
 services:
   db:
     # postgres:19 at the digest below. Refresh with the steps in docs/deployment.md
-    image: postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e
+    image: postgres:19@sha256:f8f9045d6c44914ba11f543c384de341695e210d2af440c6b82a409de20a80c6
     <<: *hardening
     # the image's own entrypoint starts as root and hands the data folder to the postgres
     # user. Starting as that user already skips the step, so no capability is needed. An
@@ -146,7 +146,7 @@ services:
 
   redis:
     # redis:7-alpine at the digest below. Refresh with the steps in docs/deployment.md
-    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     <<: *hardening
     # the redis user and group of the image. The entrypoint then skips its root-only step
     user: '999:1000'
