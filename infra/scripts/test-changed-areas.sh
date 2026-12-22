@@ -69,7 +69,19 @@ check "CHANGELOG.md" "frontend scripts"
 
 mkdir -p backend/app/schemas && echo "# x" > backend/app/schemas/telemetry.py
 git add -A && git commit -q -m schema
-check "a backend file the frontend reads" "backend frontend"
+check "a backend file the frontend and the firmware tests read" "backend firmware frontend"
+
+mkdir -p firmware/esp32/comms && echo "// x" > firmware/esp32/comms/telemetry_body.cpp
+git add -A && git commit -q -m hub-body
+check "the hub body the backend contract test reads" "backend firmware"
+
+echo a > .env.example
+git add -A && git commit -q -m env-example
+check "the root env example a backend test reads" "backend"
+
+echo "{}" > vercel.json
+git add -A && git commit -q -m vercel
+check "the docs site's vercel.json" "docs"
 
 echo a > something-new.cfg
 git add -A && git commit -q -m unknown

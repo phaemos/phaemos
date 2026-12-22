@@ -15,11 +15,12 @@ void initOLED();
 // display, then waits 2 s so the user can read it before telemetry starts.
 void displaySplash(const char* title, const char* subtitle);
 
-// displayTelemetry - redraws the full 4-line data screen on every OLED_UPDATE_MS
-// tick. Passing all readings by value keeps this call site simple.
+// displayTelemetry - builds the five rows (four of readings and the status) on every
+// OLED_UPDATE_MS tick and redraws the screen only when a row has changed. Passing all
+// readings by value keeps this call site simple.
 // dist is in mm (from VL53L0X), gas and water are boolean alert flags.
-// status is the overall state in words (NORMAL, WARNING or CRITICAL) shown on
-// the bottom row so the state never depends on colour.
+// status is the overall state in words (STARTING, NORMAL, WARNING, CRITICAL or FAULT with
+// its codes) shown on the bottom row so the state never depends on colour.
 void displayTelemetry(BME280Reading bme, MPU6050Reading mpu, INA219Reading ina,
                       uint16_t dist, bool gas, bool water, const char* status);
 

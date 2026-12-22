@@ -63,15 +63,18 @@ export default function UserMenu({ user, onNavigate }: { user: ShellUser | null;
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Account menu for ${label}`}
         onClick={() => setOpen((o) => !o)}
         className="flex w-full items-center gap-3 rounded-md px-2 text-left hover:bg-surface-100 dark:hover:bg-surface-800"
       >
+        {/* the name comes from the button's own text, so it holds every visible word (name and role) in order, as
+            WCAG 2.5.3 asks: a person using speech input can say what they see. The prefix is for screen readers only. The
+            spaces keep the words apart in the name. Inside a flex row they take no room on screen */}
+        <span className="sr-only">Account menu for</span>{' '}
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-surface-300 bg-surface-100 text-meta font-semibold text-surface-800 dark:border-surface-600 dark:bg-surface-800 dark:text-surface-200" aria-hidden="true">
           {user ? initial : <UserIcon size={16} />}
         </span>
         <span className="min-w-0 flex-1 md:max-lg:sr-only">
-          <span className="block truncate text-base font-medium text-surface-900 dark:text-surface-50">{label}</span>
+          <span className="block truncate text-base font-medium text-surface-900 dark:text-surface-50">{label}</span>{' '}
           {user && <span className="block truncate text-meta text-surface-600 dark:text-surface-400">{roleWord(user.role)}</span>}
         </span>
         <span className="md:max-lg:hidden" aria-hidden="true"><ChevronIcon size={16} /></span>

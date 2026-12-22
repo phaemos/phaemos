@@ -5,11 +5,35 @@
 # Grafana visualises those metrics on port 3001 (3000 is taken by Next.js).
 # the Grafana admin password comes from GRAFANA_ADMIN_PASSWORD in the .env file at the
 # repository root (ignored by git) or in the shell. The stack does not start without it.
+#
+# both images are pinned by digest as well as tag, so a changed tag cannot reach the stack.
+# Dependabot proposes new digests and versions monthly, a new major version in a pull request of
+# its own. The CI job `monitoring` starts both images with this folder's files on every change
+# here, so such a pull request is tested before it merges. The same check by hand:
+#   bash infra/monitoring/check-start.sh
+# to refresh a digest by hand:
+#   docker buildx imagetools inspect <image>:<tag>
+# Prometheus 3 reads a volume written by 2.x, so the move from 2.52 kept the history. Going
+# back afterwards needs 2.55 or later (Prometheus's migration guide).
 
 services:
+  # the API answers /metrics only on loopback or from METRICS_ALLOWED_NETWORKS. Prometheus scrapes it from
+  # another container, so it gets a fixed address on a network of its own and the API names that one
+  # address. The default network is left as it is, so an existing one needs no removal
+  backend:
+    environment:
+      # the one address Prometheus has on the scrape network
+      METRICS_ALLOWED_NETWORKS: 172.30.0.10/32
+    networks:
+      - default
+      - metrics
+
   prometheus:
-    image: prom/prometheus:v2.52.0
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
     container_name: phaemos-prometheus
+    networks:
+      metrics:
+        ipv4_address: 172.30.0.10
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -21,7 +45,11 @@ services:
     restart: unless-stopped
 
   grafana:
-    image: grafana/grafana:10.4.2
+    # moved from 10.4.2, whose release line stopped getting fixes in June 2025. Grafana upgrades
+    # an existing grafana_data volume on its first start and cannot go back. Returning to an
+    # older release means a new volume: the data source and the dashboard come from this
+    # folder, so only changes made by hand in the browser would be lost
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     container_name: phaemos-grafana
     ports:
       - "127.0.0.1:3001:3000"
@@ -31,9 +59,26 @@ services:
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
+      # the address a browser uses: the published port and not the container's 3000. Grafana
+      # builds its links and the socket entries of its content security policy from it
+      GF_SERVER_ROOT_URL: http://localhost:3001/
+      # off by default in Grafana. It stops a page from loading script from another site, which
+      # is how a crafted link could act as the signed-in admin (CVE-2025-4123 in older releases).
+      # The port being on the loopback address does not help there: the request comes from the
+      # operator's own browser
+      GF_SECURITY_CONTENT_SECURITY_POLICY: "true"
+    networks:
+      - metrics
     depends_on:
       - prometheus
     restart: unless-stopped
+
+networks:
+  # pinned so the address above is fixed
+  metrics:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
 
 volumes:
   prometheus_data:

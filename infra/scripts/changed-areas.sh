@@ -86,9 +86,23 @@ while IFS= read -r -d '' file; do
     esac
     case "${file}" in
         backend/app/schemas/telemetry.py | backend/app/services/sensor_map.py)
-            # the frontend tests read these two files to keep the dashboard in step with the API
+            # the frontend tests read these two files to keep the dashboard in step with the API. The
+            # MicroPython node's tests read the sensor map and the hub's fields are held to the
+            # schema, so the firmware job starts too
             hit[backend]=true
             hit[frontend]=true
+            hit[firmware]=true
+            matched=true
+            ;;
+        firmware/esp32/comms/telemetry_body.cpp)
+            # the backend contract test reads the hub's field names from this file
+            hit[firmware]=true
+            hit[backend]=true
+            matched=true
+            ;;
+        .env.example)
+            # a backend test checks that the root example lists every setting the API reads
+            hit[backend]=true
             matched=true
             ;;
         backend/* | docker-compose.yml)
@@ -100,7 +114,8 @@ while IFS= read -r -d '' file; do
             hit[docs]=true
             matched=true
             ;;
-        docs/* | mkdocs.yml | requirements-docs.txt | requirements-docs-check.txt)
+        # vercel.json holds the docs site's build command
+        docs/* | mkdocs.yml | requirements-docs.txt | requirements-docs-check.txt | vercel.json)
             hit[docs]=true
             matched=true
             ;;
@@ -146,7 +161,7 @@ while IFS= read -r -d '' file; do
             matched=true
             ;;
         # nothing reads these
-        hardware/* | assets/* | *.md | LICENSE | .gitignore | .gitattributes | .editorconfig | .prettierrc | .env.example | .markdownlint.json)
+        hardware/* | assets/* | *.md | LICENSE | .gitignore | .gitattributes | .editorconfig | .prettierrc | .markdownlint.json)
             matched=true
             ;;
     esac

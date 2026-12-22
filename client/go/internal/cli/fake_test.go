@@ -606,16 +606,17 @@ func (c *fakeClock) slept() []time.Duration {
 }
 
 type env struct {
-	t      *testing.T
-	f      *fakeAPI
-	vars   map[string]string
-	clock  *fakeClock
-	stdin  string
-	inTTY  bool
-	outTTY bool
-	secret func(string) (string, error)
-	ctx    context.Context
-	dir    string
+	t         *testing.T
+	f         *fakeAPI
+	vars      map[string]string
+	clock     *fakeClock
+	stdin     string
+	inTTY     bool
+	outTTY    bool
+	inConsole bool
+	secret    func(string) (string, error)
+	ctx       context.Context
+	dir       string
 }
 
 func newEnv(t *testing.T, f *fakeAPI) *env {
@@ -632,7 +633,7 @@ func (e *env) run(args ...string) (stdout, stderr string, code int) {
 	var out, errb bytes.Buffer
 	bst := time.FixedZone("BST", 3600)
 	io := IO{
-		In: strings.NewReader(e.stdin), Out: &out, Err: &errb, InTTY: e.inTTY, OutTTY: e.outTTY,
+		In: strings.NewReader(e.stdin), Out: &out, Err: &errb, InTTY: e.inTTY, OutTTY: e.outTTY, InConsole: e.inConsole,
 		Getenv: func(k string) string { return e.vars[k] }, ReadSecret: e.secret,
 		Clock: e.clock, Now: e.clock.Now, Loc: bst, HTTP: e.f.srv.Client(), Version: "9.9.9-test",
 	}

@@ -6,25 +6,31 @@
 #
 # jobs:
 #   changes          - says which parts of the repository the change touches (infra/scripts/changed-areas.sh)
-#   workflows        - actionlint on the workflows and the check that every action is pinned to a commit
+#   workflows        - actionlint on the workflows, the check that every action is pinned to a commit and the
+#                      repository rules check (.github/scripts/check_repo_rules.py) with the tests in that folder
 #   backend-lint     - ruff for the backend
 #   backend-test     - pytest against a throwaway PostgreSQL, without the anomaly model tests
 #   backend-ml-test  - the anomaly model tests, in parallel with backend-test because they take half the time
 #   backend-lock     - backend/requirements.lock still matches requirements.txt
 #   backend-extras   - migrations apply from empty and twice changes nothing, the OpenAPI document and the route
 #                      table are current, the route class test passes
-#   frontend-check   - ESLint, unit tests and a production build of the dashboard
+#   frontend-check   - ESLint, unit tests, a type check and a production build of the dashboard
+#   frontend-browser - the dashboard's component tests in jsdom, then Playwright against a production build and a local API
 #   client-python    - ruff, mypy and pytest for the Python SDK and simulator
-#   client-go        - gofmt, vet and tests for phaemosctl
+#   client-go        - gofmt, vet and tests for phaemosctl on the oldest Go the module allows and on the release toolchain
 #   edge             - rustfmt, clippy and tests for the edge gateway
-#   discord          - ruff, pytest and the layout check for the server tooling, then the worker's tests and type check
-#   firmware         - `make firmware-check` and the host tests of the MicroPython node
+#   discord          - ruff, pytest and the layout check for the server tooling, then the worker's own verify script
+#   firmware         - `make firmware-check`, the host tests of the MicroPython node and the hub provisioning script tests
 #   infra            - shellcheck on infra/scripts and the deploy guard tests
+#   deploy-config    - the Compose files parse, Nginx loads the site, hadolint passes both Dockerfiles and the
+#                      deploy, DNS and post-launch scripts pass their own tests
 #   secret-scan      - gitleaks over every commit of the change (gitleaks-scan.yml)
 #   scripts          - the changed-areas tests and the release scripts, on every change to them
-#   docs             - mkdocs build --strict after generating the OpenAPI document
+#   monitoring       - the pinned Prometheus and Grafana images start with the repository's scrape file and provisioning
+#   docs             - mkdocs build --strict after generating the OpenAPI document, then the checks of the built
+#                      site that need no browser (the search index and folded list steps)
 #   audit            - dependency audits for Python, Node, Rust and Go (audit.yml, policy in README.md)
-#   ci-passed        - the one check that branch protection requires. It needs every job above
+#   ci-passed        - needs every job above, so requiring this one check on main covers them all
 #   ci-alert         - on a failure on main only, tells the staff channel on Discord (discord/relay/post.py --ci-failure)
 #
 # third-party actions are pinned to a full commit SHA to prevent a mutable tag
@@ -115,15 +121,27 @@ jobs:
         with:
           python-version: "3.12"
 
-      # shellcheck is installed beside actionlint so the run: blocks are checked too
+      # shellcheck is installed beside actionlint so the run: blocks are checked too. PyYAML is for
+      # the repository rules check
       - name: Install actionlint and shellcheck
-        run: pip install actionlint-py==1.7.12.25 shellcheck-py==0.11.0.1
+        run: pip install actionlint-py==1.7.12.25 shellcheck-py==0.11.0.1 PyYAML==6.0.4
 
       - name: Lint the workflows
         run: actionlint
 
       - name: Check every action is pinned to a full commit
         run: bash infra/scripts/check-action-pins.sh
+
+      # rules that actionlint, hadolint and `docker compose config` do not read: image digests, the
+      # folder CodeQL builds Go in, the audit and publish guards, what `CI passed` needs, hashed
+      # installs, the Dependabot entries, CODEOWNERS paths and the links in SECURITY.md
+      - name: Check the repository rules
+        run: python .github/scripts/check_repo_rules.py
+
+      # the tests break a copy of the repository once per rule and expect each to be caught. They
+      # also cover the part of the docs site check that needs no browser. Standard library and PyYAML
+      - name: Tests of the checks
+        run: python -m unittest discover -s .github/scripts -p "test_*.py"
 
   # ── Backend lint ─────────────────────────────────────────────────────────────
   backend-lint:
@@ -198,7 +216,7 @@ jobs:
         working-directory: backend
         run: >-
           pytest tests/ --cov=app --cov-report=term-missing -v
-          --ignore=tests/test_ml_model.py --ignore=tests/test_ml_replay.py
+          --ignore=tests/test_ml_model.py --ignore=tests/test_ml_replay.py --ignore=tests/test_ml_scripts.py
         env:
           DATABASE_URL: postgresql://postgres:password@localhost:5432/phaemos_test
           SECRET_KEY: ci-test-secret-key-not-for-production
@@ -243,7 +261,7 @@ jobs:
 
       - name: Run tests
         working-directory: backend
-        run: pytest tests/test_ml_model.py tests/test_ml_replay.py -v
+        run: pytest tests/test_ml_model.py tests/test_ml_replay.py tests/test_ml_scripts.py -v
         env:
           DATABASE_URL: postgresql://postgres:password@localhost:5432/phaemos_test
           SECRET_KEY: ci-test-secret-key-not-for-production
@@ -384,10 +402,17 @@ jobs:
       - name: Release scripts
         run: bash infra/scripts/test-release-scripts.sh
 
+      # make dev applies the migrations once the API answers and stops with the command to run when it cannot.
+      # The test runs the target against stand-ins for docker and the API, so nothing is started
+      - name: make dev test
+        run: bash infra/scripts/test-make-dev.sh
+
   # ── Documentation site ───────────────────────────────────────────────────────
-  # the API pages link to the generated OpenAPI document, so it is generated first. The browser
-  # check (docs/overrides/check_site.py) is not run here: it needs a Chromium that nothing in
-  # this repository pins, so it stays a local check described in docs/README.md
+  # the API pages link to the generated OpenAPI document, so it is generated first. The strict
+  # build passes a site with search switched off and a list step folded into a paragraph, so the
+  # checks of docs/overrides/check_site.py that read the built files run after it. Its browser
+  # checks need a Chromium that nothing in this repository pins, so they stay a local check
+  # (`make docs-check`, described in docs/README.md)
   docs:
     name: Docs site (mkdocs strict)
     runs-on: ubuntu-latest
@@ -425,14 +450,20 @@ jobs:
       - name: Generate the OpenAPI document
         run: make openapi
 
-      # a separate environment, because the docs tools pin other versions of some shared packages
+      # a separate environment, because the docs tools pin other versions of some shared packages.
+      # --require-hashes as in `make docs-check`: a file whose hash is not listed is refused
       - name: Install the docs tools
         run: |
           python -m venv "${RUNNER_TEMP}/docs-venv"
-          "${RUNNER_TEMP}/docs-venv/bin/pip" install -r requirements-docs.txt
+          "${RUNNER_TEMP}/docs-venv/bin/pip" install --require-hashes -r requirements-docs.txt
 
       - name: Build the site
         run: '"${RUNNER_TEMP}/docs-venv/bin/mkdocs" build --strict -d "${RUNNER_TEMP}/site"'
+
+      # the search index must hold entries and find a known word and no list step may be folded
+      # into the paragraph above it. Standard library only, so it needs neither Playwright nor Chromium
+      - name: Check the built site (no browser)
+        run: python docs/overrides/check_site.py --no-browser --site "${RUNNER_TEMP}/site" --out "${RUNNER_TEMP}/site-check"
 
   # ── Frontend check ───────────────────────────────────────────────────────────
   frontend-check:
@@ -476,6 +507,11 @@ jobs:
         working-directory: frontend
         run: npm test
 
+      # the build type checks only what it compiles. This also covers the test files and the scripts
+      - name: Type check
+        working-directory: frontend
+        run: npm run typecheck
+
       # run the Next.js production build to catch TypeScript errors and broken imports.
       # environment variables that the build references are set as placeholders -
       # real values are not needed for a build-only check.
@@ -487,6 +523,112 @@ jobs:
           # the build refuses an API address that is not https. This build only checks types
           # and imports and ships nothing, so the placeholder may stay plain http here
           ALLOW_INSECURE_API_URL: "1"
+
+  # ── Frontend: component and browser tests ────────────────────────────────────
+  # component tests in jsdom (Vitest and Testing Library), then Playwright against a production build served on
+  # port 3100 and a development API on port 8100 with an empty database. Turnstile uses Cloudflare's published
+  # always-pass test keys. Every Google analytics host is answered inside the browser so nothing is sent.
+  # No Redis runs here, as in backend-test: the API reaches Redis lazily and the development limiter counts in memory
+  frontend-browser:
+    name: Frontend component and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Component tests
+        working-directory: frontend
+        run: npm run test:components
+
+      - name: Start PostgreSQL
+        run: bash infra/scripts/start-ci-postgres.sh postgres phaemos_e2e
+
+      - name: Install the API
+        run: pip install -r backend/requirements.txt
+
+      # the API runs in development mode: it creates its tables at start and keeps rate limits in memory. The
+      # signing key is made for this run only
+      - name: Start the API
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:password@localhost:5432/phaemos_e2e
+          REDIS_URL: redis://localhost:6379
+          ENVIRONMENT: development
+          ALLOWED_ORIGINS: http://localhost:3100
+          TURNSTILE_SECRET_KEY: 1x0000000000000000000000000000000AA
+        run: |
+          SECRET_KEY="$(openssl rand -hex 32)" nohup uvicorn app.main:app --host 127.0.0.1 --port 8100 > "${RUNNER_TEMP}/api.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8100/api/v1/auth/providers > /dev/null && exit 0
+            sleep 1
+          done
+          cat "${RUNNER_TEMP}/api.log"
+          exit 1
+
+      # one account for the run, with a password made here and masked in the log
+      - name: Create the test account
+        working-directory: backend
+        env:
+          DATABASE_URL: postgresql://postgres:password@localhost:5432/phaemos_e2e
+          ENVIRONMENT: development
+        run: |
+          password="E2e-$(openssl rand -hex 12)"
+          echo "::add-mask::${password}"
+          echo "E2E_EMAIL=e2e-admin@example.com" >> "${GITHUB_ENV}"
+          echo "E2E_PASSWORD=${password}" >> "${GITHUB_ENV}"
+          SECRET_KEY="$(openssl rand -hex 32)" PW="${password}" python -c "import os, app.main; from app.db import SessionLocal; from app.scripts.create_admin import create_admin; create_admin(SessionLocal(), 'e2e-admin@example.com', os.environ['PW'], 'E2E Admin')"
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:8100
+          ALLOW_INSECURE_API_URL: "1"
+          NEXT_PUBLIC_GA_ID: G-TEST000000
+          NEXT_PUBLIC_TURNSTILE_SITE_KEY: 1x00000000000000000000AA
+
+      - name: Install Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser tests
+        working-directory: frontend
+        run: npm run test:e2e
+
+      - name: Keep the report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: frontend/playwright-report
+          retention-days: 7
 
   # ── Client: Python SDK and simulator ─────────────────────────────────────────
   client-python:
@@ -531,7 +673,7 @@ jobs:
 
   # ── Client: phaemosctl ───────────────────────────────────────────────────────
   client-go:
-    name: Client Go (vet, test)
+    name: Client Go (vet, test, ${{ matrix.toolchain }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: changes
@@ -539,6 +681,18 @@ jobs:
 
     permissions:
       contents: read
+
+    # two toolchains: the oldest Go the module allows (the go line in go.mod) and the exact one the
+    # release is built with, so the binary we ship is tested as built. An empty go-version makes
+    # setup-go read go.mod
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - toolchain: oldest allowed
+            go: ""
+          - toolchain: release
+            go: "1.27.5"
 
     defaults:
       run:
@@ -553,6 +707,7 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
+          go-version: ${{ matrix.go }}
           go-version-file: client/go/go.mod
           cache: false
 
@@ -651,17 +806,19 @@ jobs:
           cache: "npm"
           cache-dependency-path: discord/worker/package-lock.json
 
-      - name: Worker tests and type check
+      # verify is what predeploy runs: content check, types, lint, the id and key scan, tests and a local
+      # dry-run bundle. Nothing is deployed and no Cloudflare account is needed
+      - name: Worker verify
         working-directory: discord/worker
         run: |
           npm ci
-          npm test
-          npm run typecheck
+          npm run verify
 
   # ── Firmware ─────────────────────────────────────────────────────────────────
   # nothing here runs on a board: the firmware is built for every environment and the host tests
-  # (hub and Black Pill) are compiled and run on the runner. The MicroPython node's tests run on
-  # a desktop Python with stand-ins for the board modules
+  # (hub, Black Pill and Nano) are compiled and run on the runner. The MicroPython node's tests
+  # and the hub provisioning script's tests run on a desktop Python with stand-ins for the board
+  # modules and the serial port
   firmware:
     name: Firmware (build, host tests)
     runs-on: ubuntu-latest
@@ -698,6 +855,11 @@ jobs:
 
       - name: MicroPython node tests
         working-directory: firmware/pico_w
+        run: python -m unittest discover -v
+
+      # standard library only: a scripted port stands in for pyserial, so no board is involved
+      - name: Hub provisioning script tests
+        working-directory: firmware/esp32/tools
         run: python -m unittest discover -v
 
   # ── Infra: scripts and deploy guards ─────────────────────────────────────────
@@ -745,6 +907,157 @@ jobs:
       - name: Deploy guard tests
         run: python -m pytest --noconftest -p no:cacheprovider backend/tests/test_deploy_script.py -q
 
+  # ── Deploy configuration: Compose, Nginx and the Dockerfiles ─────────────────
+  # nothing here starts a service. The Compose files are parsed with dummy values for the settings
+  # they require, the Nginx site is loaded by `nginx -t` in the same Ubuntu release as the server
+  # and both Dockerfiles are linted. It assumes:
+  #   - backend/.env holds every variable the prod file requires with ${VAR:?}. The values are
+  #     dummies written here and the file is not in the repository
+  #   - the site is laid out as docs/deployment.md Section 9 does it: sites-available plus a
+  #     link in sites-enabled, the stock default site removed and the CORS origins file
+  #     rendered by infra/scripts/render-cors.sh from backend/.env
+  #   - the certificate paths in the site file hold a throwaway self-signed pair. Nginx only
+  #     needs files it can load there. The real ones come from Certbot on the server
+  #   - the server runs Ubuntu 24.04's own nginx package (install.sh installs it with apt)
+  # the images are pinned by digest. Dependabot does not read `docker run` lines, so refresh them
+  # by hand with `docker buildx imagetools inspect`. The first Compose command reads the root
+  # docker-compose.yml, which `make dev` uses and which includes infra/docker-compose.yml, so a
+  # fault in either file fails it
+  deploy-config:
+    name: Deploy config (compose, nginx, hadolint, deploy scripts)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: changes
+    # infra/ sets both infra and backend. backend/Dockerfile sets backend and frontend/Dockerfile
+    # sets frontend, so a change to any file this job reads starts it
+    if: needs.changes.outputs.infra == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true'
+
+    permissions:
+      contents: read
+
+    env:
+      HADOLINT_IMAGE: hadolint/hadolint:v2.17.0@sha256:fcfb13bca1f605f3eb57d6afe57feb3451d1d4cbdfee1d3bdeeb3e7275b0f569
+      UBUNTU_IMAGE: ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # obviously fake values: the job only parses the files and starts nothing
+      - name: Write dummy settings
+        run: |
+          cat > backend/.env <<'EOF'
+          ENVIRONMENT=production
+          POSTGRES_DB=phaemos
+          POSTGRES_USER=ci_owner
+          POSTGRES_PASSWORD=ci-not-a-secret
+          POSTGRES_APP_USER=ci_app
+          POSTGRES_APP_PASSWORD=ci-not-a-secret
+          REDIS_PASSWORD=ci-not-a-secret
+          SECRET_KEY=ci-not-a-secret
+          ALLOWED_ORIGINS=https://phaemos.com
+          EOF
+
+      - name: Compose files parse
+        env:
+          GRAFANA_ADMIN_PASSWORD: ci-not-a-secret
+        run: |
+          docker compose -f docker-compose.yml config -q
+          docker compose --env-file backend/.env -f infra/docker-compose.prod.yml config -q
+          docker compose -f infra/docker-compose.yml -f infra/monitoring/docker-compose.monitoring.yml config -q
+
+      - name: Nginx loads the site
+        run: |
+          mkdir -p "${RUNNER_TEMP}/nginx"
+          bash infra/scripts/render-cors.sh > "${RUNNER_TEMP}/nginx/cors.conf"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=api.phaemos.com \
+            -keyout "${RUNNER_TEMP}/nginx/privkey.pem" -out "${RUNNER_TEMP}/nginx/fullchain.pem" 2> /dev/null
+          cp infra/nginx/api.phaemos.com.conf "${RUNNER_TEMP}/nginx/site.conf"
+          cat > "${RUNNER_TEMP}/nginx/test.sh" <<'EOF'
+          set -euo pipefail
+          export DEBIAN_FRONTEND=noninteractive
+          # a dead mirror would otherwise hang until the job's own time limit. Each request gives
+          # up after 30 seconds and is tried three times
+          printf 'Acquire::http::Timeout "30";\nAcquire::https::Timeout "30";\nAcquire::Retries "3";\n' > /etc/apt/apt.conf.d/80-ci-timeouts
+          apt-get update -qq > /dev/null
+          apt-get install -y -qq --no-install-recommends nginx > /dev/null
+          nginx -v
+          cp /work/site.conf /etc/nginx/sites-available/api.phaemos.com.conf
+          ln -sf /etc/nginx/sites-available/api.phaemos.com.conf /etc/nginx/sites-enabled/api.phaemos.com.conf
+          unlink /etc/nginx/sites-enabled/default
+          cp /work/cors.conf /etc/nginx/phaemos-cors-origins.conf
+          mkdir -p /etc/letsencrypt/live/api.phaemos.com
+          cp /work/fullchain.pem /work/privkey.pem /etc/letsencrypt/live/api.phaemos.com/
+          nginx -t
+          EOF
+          docker run --rm -v "${RUNNER_TEMP}/nginx:/work:ro" "${UBUNTU_IMAGE}" bash /work/test.sh
+
+      # every rule. A finding at any level down to style fails the step (by default hadolint
+      # prints a style finding and still exits 0). A rule that does not apply is switched off on its
+      # line with a hadolint ignore comment that says why. hadolint reads standard input only, so it
+      # gets no network. It has no rule for a missing USER line or an unpinned base image: the
+      # repository rules check in the workflows job covers those
+      - name: Lint the Dockerfiles
+        run: |
+          for dockerfile in backend/Dockerfile frontend/Dockerfile; do
+            echo "== ${dockerfile}"
+            docker run --rm -i --network none "${HADOLINT_IMAGE}" hadolint --failure-threshold style - < "${dockerfile}"
+          done
+
+      # the static half of the rehearsal script parses the production Compose file and loads the
+      # site in the Nginx image the script pins, all in a temporary folder. Running it here keeps
+      # the script working between rehearsals. The full rehearsal (a real deploy) stays a local step
+      - name: Rehearsal script, static checks
+        run: bash infra/scripts/rehearse-deploy.sh --static
+
+      # the three test scripts put local stand-ins in place of the resolver and the live services.
+      # The key test downloads Docker's public key to compare its fingerprint
+      - name: DNS check tests
+        run: bash infra/scripts/test-check-dns.sh
+
+      - name: Post-launch check tests
+        run: bash infra/scripts/test-post-launch-check.sh
+
+      - name: Docker key check tests
+        run: bash infra/scripts/test-install-key.sh
+
+      # the release version, the wait values, the prune switch and the Redis user's rights in deploy.sh,
+      # restore.sh and the prod Compose file, with stand-ins for docker and git
+      - name: Deploy and restore script tests
+        run: bash infra/scripts/test-deploy-release.sh
+
+      - name: Rehearsal script tests
+        run: bash infra/scripts/test-rehearse-deploy.sh
+
+  # ── Monitoring images: a real start ──────────────────────────────────────────
+  # `docker compose config` above only parses the overlay. This starts both pinned images with the
+  # repository's scrape file and provisioning (infra/monitoring/check-start.sh): promtool reads the
+  # scrape file, Prometheus must load every scrape job and Grafana must become healthy with the
+  # Prometheus data source as default, list every provisioned dashboard and send a content
+  # security policy. A Dependabot pull request that moves either image is tested here first
+  monitoring:
+    name: Monitoring images start
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Start both images
+        env:
+          WAIT_SECONDS: "300"
+        run: bash infra/monitoring/check-start.sh
+
   # ── Dependency audits ────────────────────────────────────────────────────────
   # the jobs live in audit.yml so the same ones also run weekly on their own, while this file keeps
   # no schedule. The README next to this file says what fails the build and why
@@ -755,7 +1068,7 @@ jobs:
     permissions:
       contents: read
     with:
-      python: ${{ needs.changes.outputs.backend == 'true' }}
+      python: ${{ needs.changes.outputs.backend == 'true' || needs.changes.outputs.client_python == 'true' }}
       frontend: ${{ needs.changes.outputs.frontend == 'true' }}
       discord: ${{ needs.changes.outputs.discord == 'true' }}
       rust: ${{ needs.changes.outputs.edge == 'true' }}
@@ -778,6 +1091,7 @@ jobs:
       - backend-lock
       - backend-extras
       - frontend-check
+      - frontend-browser
       - client-python
       - client-go
       - secret-scan
@@ -787,6 +1101,8 @@ jobs:
       - discord
       - firmware
       - infra
+      - deploy-config
+      - monitoring
       - audit
 
     permissions: {}
@@ -820,6 +1136,7 @@ jobs:
       - backend-lock
       - backend-extras
       - frontend-check
+      - frontend-browser
       - client-python
       - client-go
       - secret-scan
@@ -829,6 +1146,8 @@ jobs:
       - discord
       - firmware
       - infra
+      - deploy-config
+      - monitoring
       - audit
       - ci-passed
     environment: community

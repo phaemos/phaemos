@@ -88,6 +88,12 @@ infra/.env.dev
 *.age
 age-key*.txt
 
+# written by the dashboard's browser tests (npm run test:e2e)
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+frontend/playwright/.auth/
+
 # written by `next dev` on each start
 frontend/AGENTS.md
 *.tsbuildinfo

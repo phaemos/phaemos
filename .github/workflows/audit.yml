@@ -65,6 +65,11 @@ jobs:
       - name: Audit the backend lock
         run: pip-audit -r backend/requirements.lock --require-hashes --disable-pip
 
+      # the client package has no lock, so pip-audit resolves its declared runtime dependencies
+      # (httpx and what that pulls in) the way pip install would today. Dev tools are left out
+      - name: Audit the Python client
+        run: pip-audit client/python
+
   audit-node:
     name: Audit Node (npm audit)
     runs-on: ubuntu-latest
@@ -93,10 +98,17 @@ jobs:
         working-directory: frontend
         run: npm audit --package-lock-only --omit=dev --audit-level=high
 
+      # the worker has no runtime packages: src/ imports none and every package is a devDependency.
+      # Those packages (wrangler above all) build the script and deploy it with the Cloudflare token,
+      # so they are what can hurt us. --omit=dev would leave nothing to audit, so the whole tree is read.
+      # --audit-level=high is the same gate as the dashboard's. It overrides audit-level=low in the
+      # worker's own .npmrc, which stays the level of a plain `npm audit` in that folder: a required
+      # check that fails on every low finding in a build tool's tree gets switched off. Moderate and
+      # low findings are still printed in this step's log. They fail nothing and no job reports them
       - name: Audit the Discord worker
         if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || inputs.discord }}
         working-directory: discord/worker
-        run: npm audit --package-lock-only --omit=dev --audit-level=high
+        run: npm audit --package-lock-only --audit-level=high
 
   audit-rust:
     name: Audit Rust (cargo-audit)

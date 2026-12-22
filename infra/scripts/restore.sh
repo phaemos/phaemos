@@ -19,7 +19,8 @@
 # unreadable) and run deploy.sh so the stack exists, then this script. It does this: checks the
 # file decrypts and ends in a complete dump, stops the API, then in ONE transaction empties the
 # public schema and loads the dump, gives the API's database login its rights back and starts
-# the API again.
+# the API again. The API it starts reports the version tag that is checked out, as deploy.sh
+# does (RELEASE_VERSION set in the shell wins).
 #
 # the transaction is opened with BEGIN and committed with COMMIT and the COMMIT is sent only
 # after the whole dump has been read and its closing line seen. psql would otherwise treat
@@ -53,6 +54,19 @@ if [ ! -f "${ENV_FILE}" ]; then
     echo "missing ${ENV_FILE}" >&2
     exit 1
 fi
+
+# the API reports this version at / and /status (the compose file passes it on). Without it the
+# API started below would report unreleased until the next deploy. deploy.sh has verified the
+# tag that is checked out, so a version tag at HEAD names the release that is running. The label
+# is for people reading /status and decides nothing. A version set in the shell wins
+if [ -z "${RELEASE_VERSION:-}" ]; then
+    version_tag="$(git -C "${REPO_DIR}" tag --points-at HEAD 2> /dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+    RELEASE_VERSION="unreleased"
+    if [[ "${version_tag}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+        RELEASE_VERSION="${BASH_REMATCH[1]}"
+    fi
+fi
+export RELEASE_VERSION
 
 # print the dump as plain SQL on stdout, whichever way it was written
 dump_stream() {
@@ -105,7 +119,7 @@ stage="checking"
 api_stopped=""
 restart_api() {
     echo "starting the API again" >&2
-    "${COMPOSE[@]}" up -d --wait backend < /dev/null || echo "the API did not start: run  docker compose --env-file backend/.env -f infra/docker-compose.prod.yml up -d  and read its logs" >&2
+    "${COMPOSE[@]}" up -d --wait backend < /dev/null || echo "the API did not start: run  RELEASE_VERSION=${RELEASE_VERSION} docker compose --env-file backend/.env -f infra/docker-compose.prod.yml up -d  and read its logs" >&2
 }
 # a signal fires no ERR trap, so it has its own. The load runs in one transaction that is
 # committed only after the closing line, so a signal during it leaves the old data in place
@@ -120,7 +134,7 @@ on_signal() {
         echo "the load had not been committed, so the old data is in place. Run restore.sh again, inside tmux." >&2
     fi
     if [ "${stage}" = "after the load" ]; then
-        echo "the data WAS replaced. Run:  bash infra/scripts/db-role.sh  and then  docker compose --env-file backend/.env -f infra/docker-compose.prod.yml up -d backend" >&2
+        echo "the data WAS replaced. Run:  bash infra/scripts/db-role.sh  and then  RELEASE_VERSION=${RELEASE_VERSION} docker compose --env-file backend/.env -f infra/docker-compose.prod.yml up -d backend" >&2
     elif [ -n "${api_stopped}" ]; then
         restart_api
     fi
@@ -136,7 +150,7 @@ on_error() {
             echo "restore failed during the load. The load runs in one transaction that is committed only after the whole dump was read, so the old data is in place." >&2
             ;;
         "after the load")
-            echo "the data WAS replaced, but a step after it failed. Run:  bash infra/scripts/db-role.sh  and then  docker compose --env-file backend/.env -f infra/docker-compose.prod.yml up -d backend" >&2
+            echo "the data WAS replaced, but a step after it failed. Run:  bash infra/scripts/db-role.sh  and then  RELEASE_VERSION=${RELEASE_VERSION} docker compose --env-file backend/.env -f infra/docker-compose.prod.yml up -d backend" >&2
             exit "${status}"
             ;;
     esac

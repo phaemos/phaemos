@@ -10,7 +10,7 @@ from app.services.sensor_map import SENSOR_FIELDS, canonical_key, clean_faults, 
 # telemetry columns by name, the alert rules or the model
 HEALTH_FIELDS = frozenset({
     "seq", "boot", "up", "ts", "faults", "reset_reason", "rssi", "heap_free", "fw", "links",
-    "diag", "board_mismatch", "not_fitted",
+    "diag", "board_mismatch", "not_fitted", "board_check", "reset_loop", "plain_http", "setup_excluded",
     "dropped_health", "dropped_values",
 })
 # fields of the ingest body that are neither a sensor reading nor a node health field: the device label (ignored), the node type and
@@ -174,6 +174,10 @@ def clean_not_fitted(raw) -> tuple[list, bool]:
     return out, bad
 
 
+# the states the hub's board check posts. "ok" is never posted: the field is left out then
+BOARD_CHECK_STATES = frozenset({"mismatch", "unknown"})
+
+
 # --- TelemetryIngest ---
 # the payload any firmware node POSTs to /api/v1/telemetry.
 # all sensor fields are optional so nodes with fewer sensors still pass validation.
@@ -291,6 +295,14 @@ class TelemetryIngest(BaseModel):
     board_mismatch: bool | None = None
     # the sensor keys the firmware was built without, posted once per boot. A fault on one of them is not a fault
     not_fitted:   list[str] | None = None
+    # the hub's board check when it is not ok: "mismatch" or "unknown". Left out while the check is ok
+    board_check:  str | None = None
+    # true while the hub itself says it is in a reset loop. The API counts boots on its own as well (DeviceHealth.reset_loop)
+    reset_loop:   bool | None = None
+    # true when the hub posts over plain HTTP (a bench build)
+    plain_http:   bool | None = None
+    # the sensors whose set-up the hub left out until the next power-up, by sensor key
+    setup_excluded: list[str] | None = None
     # what the validator below left out of this post, so the row can say so. A node cannot send these
     dropped_health: list[str] | None = None
     dropped_values: list[str] | None = None
@@ -372,9 +384,26 @@ class TelemetryIngest(BaseModel):
                 data.pop("diag")
         elif "diag" in data:
             data.pop("diag")
-        if data.get("board_mismatch") is not None and not isinstance(data["board_mismatch"], bool):
-            dropped.append("board_mismatch")
-            data.pop("board_mismatch")
+        # the hub's flags are kept as they are or dropped whole, like board_mismatch: a malformed one says nothing
+        for name in ("board_mismatch", "reset_loop", "plain_http"):
+            if data.get(name) is not None and not isinstance(data[name], bool):
+                dropped.append(name)
+                data.pop(name)
+        if data.get("board_check") is not None and not (
+            isinstance(data["board_check"], str) and data["board_check"] in BOARD_CHECK_STATES
+        ):
+            dropped.append("board_check")
+            data.pop("board_check")
+        if data.get("setup_excluded") is not None:
+            if isinstance(data["setup_excluded"], list):
+                data["setup_excluded"], bad = clean_not_fitted(data["setup_excluded"])
+                if bad:
+                    dropped.append("setup_excluded")
+            else:
+                dropped.append("setup_excluded")
+                data.pop("setup_excluded")
+        elif "setup_excluded" in data:
+            data.pop("setup_excluded")
         if data.get("not_fitted") is not None:
             if isinstance(data["not_fitted"], list):
                 data["not_fitted"], bad = clean_not_fitted(data["not_fitted"])

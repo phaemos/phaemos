@@ -51,7 +51,7 @@ It holds no database, no ids and no member data. The account id is read from you
    npx wrangler login
    ```
 
-4. **Set the date.** Open `wrangler.toml` and replace the placeholder after `compatibility_date` with today's date in the form `2026-11-30`. Wrangler refuses to deploy until you do. This is on purpose, so a copy of the file cannot go live by accident.
+4. **Check the date.** `compatibility_date` in `wrangler.toml` is `2026-11-25`. Cloudflare runs the worker with the runtime behaviour of that date, so a later change to the Workers runtime does not reach it until the date moves. The code was tested against that behaviour, so leave it as it is. Move it only on purpose, after reading the [compatibility flags](https://developers.cloudflare.com/workers/configuration/compatibility-flags/) a newer date turns on and running `npm run verify` again, which builds with the same date. Nothing about the date stops a copy of this folder going live: a deploy needs your own Cloudflare login and the worker refuses every request until its secrets are set.
 
 5. **Choose the account.** If you have more than one Cloudflare account, wrangler asks. In a script you can set `CLOUDFLARE_ACCOUNT_ID` in that terminal session only. Never put it in a file.
 
@@ -110,6 +110,17 @@ Every moderator and every Maintainer can read the log channel, so a report names
 The entry holds exactly: who reported (a mention that does not ping), who it is about (`/report` only and only when the member option is used), where and the reporter's words.
 
 For the message command we promised the first 500 characters of the reported message. We do not send them. The form's id is handed back by the reporter's own app, so anything carried in it could be altered. The worker keeps nothing between the form opening and the form being sent. So the form id carries only the message id and the entry has a jump link and the words "The link is the evidence". The channel in the link comes from Discord's own signed request. Staff open the link to read the message. A forged message id can point only at another message in the same channel.
+
+## How far the report and ticket limits reach
+
+A member may send one report a minute and one ticket every ten minutes. Both limits live in the memory of one worker instance (an isolate). So does the list that stops a ticket form delivered twice from posting twice. We keep no store, because a stateful Cloudflare product (KV, Durable Objects or D1) would add a bill or a quota for a limit that only slows a member down. What that means in practice:
+
+- Cloudflare may run several instances at once and in several places. Each has its own lists, so a member whose requests reach two instances can send one report a minute to each.
+- Cloudflare stops and replaces an instance whenever it chooses, including on every deploy. The lists start empty in the new one, so a member may report again at once after that.
+- The report and ticket lists each hold at most 5,000 members and the redelivery list at most 2,000 interaction ids. Past that the oldest entry is dropped, so that member is no longer limited or that form is no longer recognised as a repeat.
+- A ticket form that Discord delivers twice to two different instances can post twice. Staff close the copy by hand.
+
+So the limits stop an accidental double send and slow down one member in a hurry. They are not a guarantee and the moderators remain the real check. The tests in `test/report.test.ts`, `test/ticket.test.ts` and `test/entry.test.ts` pin this behaviour, so a change to it is a deliberate one. The last of these goes through `src/index.ts`, the module each instance loads once, so it fails if the worker ever builds its lists afresh for each request.
 
 ## Lookups and the three second rule
 

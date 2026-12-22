@@ -1,4 +1,4 @@
-import { describeBreach, parseAlertMessage } from '@/lib/alertGroups';
+import { describeBreach, parseAlertMessage } from '../../lib/alertGroups.ts';
 
 // a ticket raised from an alert before the title was written in words carries the alert's own text, "Alert: temperature is
 // 38.672 (gt 30.0) on Walk Pump 1". It is shown through the same formatter the alerts page uses, "Temperature 38.7 °C over

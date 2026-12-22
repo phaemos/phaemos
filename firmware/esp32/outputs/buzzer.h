@@ -7,7 +7,7 @@
 enum BuzzerPattern {
     PATTERN_NORMAL   = 0, // single quiet beep - all clear
     PATTERN_WARNING  = 1, // two short beeps - threshold crossed
-    PATTERN_CRITICAL = 2  // three rapid repeated beeps - immediate action needed
+    PATTERN_CRITICAL = 2  // two groups of three short beeps - immediate action needed
 };
 
 // initBuzzer - call once in setup() to configure BUZZER_PIN as an output.

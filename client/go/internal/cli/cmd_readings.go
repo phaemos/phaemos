@@ -470,7 +470,8 @@ func runReadingsExport(r *runCtx) error {
 			return os.Rename(tmp.Name(), out)
 		}
 	default:
-		f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		// owner-only, like the --force path (CreateTemp makes 0600): an export holds a machine's readings
+		f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 		if err != nil {
 			if errors.Is(err, os.ErrExist) {
 				return usageErr("%s already exists: choose another name or pass --force to overwrite it", out)

@@ -49,10 +49,22 @@ help text or in the message for a mistyped option (the simulator names the unrec
   when you use it.
 - Time-outs and size caps. The Go client times a request out after 10 seconds. The Python client allows 10 seconds
   per socket operation and 30 seconds in all for a reply (checked as each piece arrives, so it can overrun by one
-  operation). Both read at most 1 MiB of a reply and stop there. Python reads the reply as a stream, so an endless
-  body ends at the cap.
+  operation). Both cap a reply held in memory and stop reading there: 1 MiB in the Python client and 4 MiB in
+  `phaemosctl`. Python reads the reply as a stream, so an endless body ends at the cap. A CSV export is the
+  exception in both: it is streamed straight to its file with no size cap. `phaemosctl` bounds an export by time
+  instead (10 minutes unless `--timeout` says otherwise) and the Python client by its total time-out or 10
+  minutes, whichever is longer, checked as each piece arrives.
 - Server text shown to you is cut and cleaned. `phaemosctl` cuts it at 200 characters and replaces anything that is
   not printable. The simulator prints server values with `repr`, so terminal escape codes appear as text.
+- Proxies. Both clients use a proxy named in `HTTPS_PROXY` or `HTTP_PROXY` (the Python client also reads
+  `ALL_PROXY`) and skip the hosts in `NO_PROXY`, as Go's standard transport and httpx do by default. The token or the device key then travels through
+  that proxy: over `https://` the proxy sees only the host name, while over plain `http://` it can read the key and
+  every reading. The edge gateway is different and never uses a proxy (see `edge/src/http.rs`). To keep a client off
+  a proxy, unset those variables or add the API host to `NO_PROXY`. Go never sends a request for `localhost` or a
+  loopback address through a proxy.
+- Both clients send each id in a path (a device, alert, ticket or window) as one escaped path segment, so the client
+  never turns a slash, a question mark or an id of only dots into another path step or a query. Both refuse an
+  empty id.
 
 ### Replay protection
 
@@ -100,7 +112,7 @@ What a release must publish and does not yet:
 - A tag on the read-only mirror in the form `go/v1.0.0` for the Go module, once it has a public package (see below), so that `go install` resolves a real version and not a pseudo-version.
 - Crates are not published: `phaemos-edge` is a program and is shipped as a binary.
 
-The prompt for a token that does not echo works on Linux and macOS (it uses `stty`). On Windows pass the token on standard input (`type token.txt | phaemosctl auth login`).
+The prompt for a token that does not echo works on Linux, macOS, FreeBSD, NetBSD and DragonFly BSD. It turns echo off through the terminal's own settings (the termios calls of Go's standard library), so no other program runs while the token is typed. The settings are put back when the line is read, when the read fails and when the prompt is ended with Ctrl+C, `Ctrl+\`, a hang-up or a termination signal. Every other system (Windows, OpenBSD, illumos, Solaris and AIX among them) has no hidden prompt and refuses to read a token typed at a console or terminal, where it would show. On Windows that includes a Git Bash, MSYS2 or Cygwin window. The systems above refuse in the same way when a terminal will not report its settings. Pass the token on standard input instead: `type token.txt | phaemosctl auth login` in a Windows console and `phaemosctl auth login < token.txt` in Git Bash and on other systems.
 
 ### Is the Go library importable?
 
@@ -142,7 +154,7 @@ Every command has `phaemosctl help <command>` and `phaemosctl <command> -h`, whi
 | `devices accept-counter <device>` | Accept a new counter for a device whose flash was wiped (admin scope, asks first) |
 | `readings latest <device>` | The newest reading (or `--count` of them) |
 | `readings tail <device>` | Follow new readings by polling until you press Ctrl+C |
-| `readings export <device>` | Stream a CSV export to a file (`--from`, `--to`, `--out`, `--force`) |
+| `readings export <device>` | Stream a CSV export to a file (`--from`, `--to`, `--out`, `--force`). On Unix the file has mode 0600. On Windows it takes its folder's permissions |
 | `alerts list` | Alerts, with `--open`, `--severity`, `--category` and `--device` |
 | `alerts show <id>` | One alert in full |
 | `alerts resolve <id>` | Resolve an alert after asking you to confirm (operate scope, `--yes` skips the question) |
@@ -203,7 +215,7 @@ token = pht_...
 url = https://staging.example.org
 ```
 
-The tool makes it with mode 0600 in a folder of mode 0700. It refuses to read a file that other users can read, a file that belongs to someone else and a link. It refuses to write into a folder that other users can write to. `config show` never prints a token: it shows the token's id, name, scope and expiry and where each setting came from. A token comes only from `auth login` (typed at a prompt that does not echo or piped on standard input) or from `PHAEMOS_TOKEN`. It is never a flag, because a flag shows in the process list and the shell history. It is never printed and never in an error: anything shaped like a token is blanked from everything the tool writes.
+The tool makes it with mode 0600 in a folder of mode 0700. It refuses to read a file that other users can read, a file that belongs to someone else and a link. The checks run again on the opened file, so a file swapped for a link, a pipe or another file between the check and the read is refused too. A config folder that is itself a link (common where dotfiles live elsewhere) is followed and the folder it points at must not be writable by other users. It refuses to write into a folder that other users can write to. The mode and owner checks need Unix file modes, so on Windows the file and its folder take the permissions Windows gives them. On Windows a file swapped for another regular file between the check and the read is not caught either. `config show` never prints a token: it shows the token's id, name, scope and expiry and where each setting came from. A token comes only from `auth login` (typed at a prompt that does not echo or piped on standard input) or from `PHAEMOS_TOKEN`. It is never a flag, because a flag shows in the process list and the shell history. It is never printed and never in an error: anything shaped like a token is blanked from everything the tool writes.
 
 The API address must be `https://`. Plain `http://` is allowed for `localhost` and loopback addresses and needs `--allow-insecure-http` for any other host, because it would send the token across the network unencrypted.
 

@@ -62,9 +62,10 @@ x-hardening: &hardening
   read_only: true
 
 # the API and the one-shot schema job are the same image, built once and named so both
-# services use it
+# services use it. PHAEMOS_BACKEND_IMAGE gives a rehearsal its own name, so a local rehearsal
+# never replaces an image of the same name that something else uses
 x-backend-image: &backend-image
-  image: phaemos-prod-backend:local
+  image: ${PHAEMOS_BACKEND_IMAGE:-phaemos-prod-backend:local}
   build: ../backend
 
 services:
@@ -131,8 +132,11 @@ services:
       - /tmp:uid=999,gid=999,mode=1777,size=64m
     healthcheck:
       # -h makes it test the TCP port, which the first-run setup server does not open, so
-      # the check cannot pass while the database is still being initialised
-      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      # the check cannot pass while the database is still being initialised.
+      # exec replaces the shell with pg_isready. With the shell in front, a check killed at its
+      # timeout leaves pg_isready to be adopted by the postmaster (PID 1 here). An adopted child
+      # that exits with status 2 (no answer) makes PostgreSQL restart every server process
+      test: ['CMD-SHELL', 'exec pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 10s
       timeout: 5s
       retries: 5
@@ -167,13 +171,17 @@ services:
     # access control: the default user is off, so there is no login without a name and the
     # API's user may do ordinary key work and nothing administrative. It cannot run CONFIG
     # (so it cannot remove the password or change the persistence settings), ACL, DEBUG,
-    # FLUSHALL, KEYS, scripting or anything else in the admin and dangerous classes;
-    # reaching Redis from the API therefore gives the data it holds and no more.
+    # FLUSHALL, KEYS or anything else in the admin and dangerous classes; reaching Redis from
+    # the API therefore gives the data it holds and no more. Of the scripting commands it
+    # keeps exactly two, EVALSHA and SCRIPT LOAD: the rate limiter counts with Lua scripts sent
+    # that way. Without them every limited route answers 500 when two requests overlap. A
+    # script runs with this user's own rights, so it cannot reach a command the user cannot.
+    # EVAL, SCRIPT FLUSH and KILL and FUNCTION stay refused.
     entrypoint: ['sh', '-c']
     command:
       - |
         umask 077
-        printf 'user default off\nuser phaemos on >%s ~* &* +@all -@admin -@dangerous -@scripting\n' "$$REDIS_PASSWORD" > /tmp/auth.conf
+        printf 'user default off\nuser phaemos on >%s ~* &* +@all -@admin -@dangerous -@scripting +evalsha +script|load\n' "$$REDIS_PASSWORD" > /tmp/auth.conf
         exec redis-server /tmp/auth.conf --appendonly yes --maxmemory 48mb --maxmemory-policy noeviction
     volumes:
       - redis_data:/data
@@ -255,6 +263,9 @@ services:
       MODEL_PATH: /var/lib/phaemos/model/model.pkl
       # the image is read-only, so Python must not try to write compiled files beside the code
       PYTHONDONTWRITEBYTECODE: '1'
+      # the release the API reports at / and /status. deploy.sh sets it from the tag it deployed.
+      # Any other start (restore.sh, a plain up) reports unreleased unless the variable is set
+      RELEASE_VERSION: ${RELEASE_VERSION:-unreleased}
       # Nginx runs on the host and reaches the published port through the network gateway,
       # so the API sees that one address as its peer. It is trusted for X-Real-IP and
       # nothing else is.
@@ -279,10 +290,16 @@ services:
         condition: service_healthy
       schema:
         condition: service_completed_successfully
-    # the slim image has no curl, so the check uses Python. The first start creates the
-    # tables and loads the ML libraries, hence the long start period.
+    # the slim image has no curl, so the check uses Python. The first start loads the ML
+    # libraries, hence the long start period.
+    # /livez is the probe meant for this: it answers once the process serves requests and checks
+    # no dependency (it does pass the rate limiter, which keeps its counters in Redis and falls
+    # back to memory). The database and Redis have their own checks above. /status (which
+    # deploy.sh and the status page read) reports them. /readyz would mark the API unhealthy
+    # whenever Redis alone is down, although the API keeps serving then through its in-memory
+    # fallback. /status can never fail a check, because it answers 200 when degraded.
     healthcheck:
-      test: ['CMD', 'python', '-c', "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=4)"]
+      test: ['CMD', 'python', '-c', "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/livez', timeout=4)"]
       interval: 15s
       timeout: 6s
       retries: 5

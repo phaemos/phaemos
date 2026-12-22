@@ -17,3 +17,8 @@ unsafe_code = "forbid"
 
 [lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+
+# only the end-to-end tests use it, to serve a certificate the gateway must refuse. It is already in the
+# build through ureq, so no new crate is fetched.
+[dev-dependencies]
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }

@@ -252,6 +252,18 @@ def test_export_csv_streams_to_a_file_and_never_replaces_one(tmp_path):
     assert not other.exists()
 
 
+def test_an_export_is_streamed_past_the_reply_cap(tmp_path):
+    # the 1 MiB cap is for a reply held in memory. An export goes straight to its file, so a month of
+    # readings longer than the cap is written whole, as the README says
+    body = b"id,device_id\n" + b"1,d1\n" * (api.MAX_REPLY_BYTES // 5 + 10)
+    assert len(body) > api.MAX_REPLY_BYTES
+    target = tmp_path / "month.csv"
+    assert make(lambda request: httpx.Response(200, content=body)).export_csv(
+        "d1", "2026-11-01T00:00:00Z", target
+    ) == len(body)
+    assert target.read_bytes() == body
+
+
 # ---- the simulator ----
 
 

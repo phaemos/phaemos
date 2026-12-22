@@ -2,8 +2,12 @@
 #
 # nothing in this file is an identifier or a secret. the account is read from the
 # CLOUDFLARE_ACCOUNT_ID environment variable and the secrets are set with "wrangler secret put".
-# the date below is a placeholder on purpose: wrangler refuses to deploy until it is replaced
-# with the day of the deploy, so a copy of this file cannot go live by accident.
+# the compatibility date stays fixed: Cloudflare runs the worker with the runtime behaviour of that
+# date, which is what the code was tested against. A later runtime change does not reach the worker
+# until the date moves. Move it only on purpose, after reading the compatibility
+# flags it would turn on and running npm run verify, because the local build uses this same date.
+# a copy of this file cannot go live by accident in any case: a deploy needs a wrangler login to the
+# deployer's own account and the worker refuses every request until its secrets are set.
 
 name = "phaemos-community-commands"
 main = "src/index.ts"

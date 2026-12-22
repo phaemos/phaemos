@@ -4,6 +4,7 @@
 
 #include "../config.h"
 #include "rgb_led.h"
+#include "strip_cap.h"
 
 // allocate the NeoPixel object at file scope so it lives for the full
 // lifetime of the firmware, not just inside init().
@@ -20,25 +21,9 @@ void initRGBLed() {
 }
 
 void setStripColour(uint8_t r, uint8_t g, uint8_t b) {
-    // estimate the draw for the whole strip in milliamps. each channel scales
-    // linearly with its level and every pixel has a small idle draw.
-    uint32_t pixels = strip.numPixels();
-    uint32_t drawMa = pixels * STRIP_IDLE_MA_PER_LED
-                    + pixels * ((uint32_t)r + g + b) * STRIP_MA_PER_CHANNEL / 255UL;
-
-    // the supply rail only gives STRIP_CURRENT_LIMIT_MA, so scale the colour
-    // down (keeping its hue) whenever the request would pull more than that.
-    uint32_t budgetMa = STRIP_CURRENT_LIMIT_MA;
-    uint32_t idleMa   = pixels * STRIP_IDLE_MA_PER_LED;
-    if (drawMa > budgetMa && drawMa > idleMa) {
-        uint32_t allowed = (budgetMa > idleMa) ? (budgetMa - idleMa) : 0;
-        uint32_t wanted  = drawMa - idleMa;
-        r = (uint8_t)((uint32_t)r * allowed / wanted);
-        g = (uint8_t)((uint32_t)g * allowed / wanted);
-        b = (uint8_t)((uint32_t)b * allowed / wanted);
-    }
-
-    uint32_t colour = strip.Color(r, g, b);
+    // the cap arithmetic lives in strip_cap.h, where the host test reaches it.
+    StripColour c = stripCapColour(strip.numPixels(), r, g, b);
+    uint32_t colour = strip.Color(c.r, c.g, c.b);
     for (uint16_t i = 0; i < strip.numPixels(); i++) {
         strip.setPixelColor(i, colour);
     }

@@ -5,6 +5,7 @@ import api from '@/lib/api';
 import { describeApiError } from '@/lib/apiError';
 import { requestIdOf } from '@/lib/apiCode';
 import { noteResponse } from '@/lib/serverClock';
+import { failed, resourceKey, resourceView, succeeded, type ResourceState } from '@/lib/apiResource';
 
 export interface ApiResource<T> {
   data: T | null;
@@ -35,24 +36,8 @@ interface Options {
   keepPrevious?: boolean;
 }
 
-interface State<T> {
-  key: string;
-  attempt: number;
-  data: T | null;
-  error: string | null;
-  errorRef?: string | null;
-  total: number | null;
-  updatedAt: number | null;
-}
-
 // a request that has not answered by now is given up, so a slow API cannot hold a poll open for ever
 const TIMEOUT_MS = 20_000;
-
-function readTotal(headers: unknown): number | null {
-  const raw = (headers as { get?: (name: string) => unknown } | undefined)?.get?.('x-total-count') ?? (headers as Record<string, unknown> | undefined)?.['x-total-count'];
-  const n = typeof raw === 'string' ? Number(raw) : typeof raw === 'number' ? raw : Number.NaN;
-  return Number.isInteger(n) && n >= 0 ? n : null;
-}
 
 // reads one GET endpoint through lib/api.ts, so the token, the refresh on 401 and the base URL stay in one place;
 // it returns { data, error, loading, retry, total, updatedAt }. Data from an earlier success is kept when a later poll
@@ -61,9 +46,9 @@ function readTotal(headers: unknown): number | null {
 // polling is polite: a tick is skipped while the last request is still in flight (a slow API never piles up reads) and
 // while the tab is hidden. The tab's return fetches at once.
 export function useApiResource<T>(path: string | null, { params, intervalMs, what, enabled = true, keepPrevious = false }: Options = {}): ApiResource<T> {
-  const key = `${path ?? ''}?${JSON.stringify(params ?? {})}`;
+  const key = resourceKey(path, params);
   const [attempt, setAttempt] = useState(0);
-  const [state, setState] = useState<State<T> | null>(null);
+  const [state, setState] = useState<ResourceState<T> | null>(null);
   // the latest options live in a ref so an inline params object does not restart the effect on every render
   const latest = useRef({ params, what });
   useEffect(() => {
@@ -83,9 +68,9 @@ export function useApiResource<T>(path: string | null, { params, intervalMs, wha
         const res = await api.get<T>(path, { params: latest.current.params, timeout: TIMEOUT_MS, signal: controller.signal });
         // every ordinary answer also tells the page what time the server thinks it is
         noteResponse(res.headers as never, res.data, sentAt, Date.now());
-        if (alive) setState({ key, attempt, data: res.data, error: null, total: readTotal(res.headers), updatedAt: Date.now() });
+        if (alive) setState(succeeded(key, attempt, res.data, res.headers, Date.now()));
       } catch (err) {
-        if (alive) setState((prev) => ({ key, attempt, data: prev && prev.key === key ? prev.data : null, error: describeApiError(err, latest.current.what), errorRef: requestIdOf(err) ?? null, total: prev && prev.key === key ? prev.total : null, updatedAt: prev && prev.key === key ? prev.updatedAt : null }));
+        if (alive) setState((prev) => failed(prev, key, attempt, describeApiError(err, latest.current.what), requestIdOf(err) ?? null));
       } finally {
         inFlight = false;
       }
@@ -114,8 +99,5 @@ export function useApiResource<T>(path: string | null, { params, intervalMs, wha
 
   const retry = useCallback(() => setAttempt((a) => a + 1), []);
 
-  const current = state && state.key === key ? state : null;
-  const shown = current ?? (keepPrevious && state ? state : null);
-  const loading = enabled && path !== null && (current === null || current.attempt !== attempt);
-  return { data: shown?.data ?? null, error: current?.error ?? null, errorRef: current?.errorRef ?? null, stale: current === null && shown !== null, loading: loading && !(keepPrevious && shown !== null), retry, total: shown?.total ?? null, updatedAt: shown?.updatedAt ?? null };
+  return { ...resourceView(state, key, attempt, { enabled, path, keepPrevious }), retry };
 }

@@ -19,8 +19,10 @@ func init() {
 		path:    []string{"auth", "login"},
 		summary: "store an API token for a profile after proving it works",
 		desc: "Reads an API token (it starts with pht_) and asks the server who it is, to prove it. When that works the token is " +
-			"stored in the config file (mode 0600) under the profile. On a terminal the token is typed at a prompt that does not echo. " +
-			"With no terminal it is read from one line on standard input. It is never taken from a flag, never printed and never put in an error. " +
+			"stored in the config file (mode 0600) under the profile. On Linux, macOS, FreeBSD, NetBSD and DragonFly BSD a token typed at a " +
+			"terminal goes to a prompt that does not echo. Other systems (Windows included) refuse to read a token typed at a console or " +
+			"terminal, where it would show. A token piped or redirected on standard input is read from its first line. It is never taken " +
+			"from a flag, never printed and never put in an error. " +
 			"A token is made on the profile page of the dashboard by a signed-in person, who proves it with their password (and code). " +
 			"This tool can never make, list for others or revoke a token: the API only lets a signed-in session do that.",
 		examples: []string{
@@ -125,6 +127,10 @@ func (r *runCtx) readToken() (string, error) {
 			return "", usageErr("there is no way to read the token without echo here: pipe it on standard input")
 		}
 		return r.app.io.ReadSecret("API token (it will not be shown): ")
+	}
+	if r.app.io.InConsole {
+		// the device may be /dev/null or another one nobody types at, so the message does not claim a terminal
+		return "", usageErr("standard input is a console, a terminal or another device, so no token is read from it here (a token typed at a console or terminal would show on screen): pipe it on standard input, for example: %s", pipeExample)
 	}
 	line, err := bufio.NewReader(io.LimitReader(r.app.io.In, 1024)).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {

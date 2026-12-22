@@ -120,7 +120,7 @@ readings cross the network unencrypted, so never use it on a node that leaves th
 
 | Part | Behaviour |
 |---|---|
-| Watchdog | `machine.WDT` set to 8000 ms and fed on every pass and between each step of a post. The RP2040 limit is about 8.3 s (8388 ms in MicroPython), so 8000 ms is the largest round value. A node that hangs resets itself |
+| Watchdog | `machine.WDT` set to 8000 ms and fed on every pass and between each step of a post. MicroPython caps the timeout at `WDT_TIMEOUT_MAX` in `ports/rp2/machine_wdt.c`: 8388 ms on every rp2 board up to release 1.28, the Pico 2 W's RP2350 included. From release 1.29 an RP2350 allows up to 16777 ms and an RP2040 still stops at 8388 ms. 8000 ms is valid on every release and board, so the node never depends on the higher limit. A node that hangs resets itself |
 | Time-outs | Every socket operation gives up after 2 s. The reply is read at most 64 bytes at a time, with a feed before each piece, a cap of 1024 bytes in all (enforced while reading) and a total deadline of 12 s measured in ticks. A server that drips one byte at a time is cut off at the deadline with the watchdog fed throughout |
 | Longest legitimate pass | The loop runs once a second. A normal pass is a sensor read, a display refresh and a one second sleep taken in 250 ms slices. A post adds the lookup, the connect, the handshake, the send and the reply pieces, each at most 2 s and each with a feed before it. No normal step runs past about 2.5 s without a feed |
 | Wi-Fi | Checked before every post. A lost connection is rejoined. A join polls every half second with a feed each time and gives up after 20 s |
@@ -332,14 +332,15 @@ python3 -m py_compile *.py tests/*.py
 
 The logic lives in `node.py` (fault table, boot counter, back-off, body builder, start-up checks and the
 loop's single pass) and `readings.py` (unit conversion and display text). `http_post.py` holds the URL,
-request and reply handling as plain functions. `main.py` is the only file that touches the board and is not
-imported by the tests.
+request and reply handling as plain functions. `config.py` and `wifi_connect.py` are tested with stand-ins for
+the board's modules. `main.py` is the only file that touches the board. The tests load its source without its last
+line (`main()`) and check its clock, reset cause, file, sleep, sensor and display handling against fakes.
 
 ## What depends on MicroPython
 
 The tests cannot prove any of these. Check each on a board:
 
-- `machine.WDT(timeout=8000)` and `feed()`, with the 8388 ms limit holding on the RP2350 as well as the RP2040
+- `machine.WDT(timeout=8000)` and `feed()`, under the limit of the MicroPython release on the board: 8388 ms up to release 1.28 and on any RP2040, 16777 ms on an RP2350 from release 1.29
 - `machine.reset()`, `machine.reset_cause()` and the names `PWRON_RESET` and `WDT_RESET`, which the reset counter relies on
 - `time.ticks_ms`, `ticks_diff`, `sleep_ms`, `time.gmtime` and the epoch of 2000 (the node adds 946684800 to
   send a Unix `ts`)
@@ -357,3 +358,8 @@ The tests cannot prove any of these. Check each on a board:
 - `os.urandom`, `os.rename` and `binascii.a2b_base64`
 - `gc.mem_free` and `bytes.decode()`
 - `I2C`, `ADC.read_u16` and the display driver, unchanged from before
+- A power cut while `main.py` writes the boot counter or the reset count: it writes a temporary file and renames it,
+  which keeps the old value or the new one whole only if `os.rename` replaces the file in one step on the board's
+  flash file system. The tests run on a desktop file system
+- MicroPython running `main.py` at power-up and the bare `main()` call at its end starting the node. The tests run the
+  file without that line

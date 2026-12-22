@@ -21,7 +21,7 @@ enum RelayChannel {
 void initRelay();
 
 // relayAllowGpio14 says whether GPIO14 may be driven as relay 3. it is a relay pin only in the
-// present-board image. only when the board really is the present board. until it is
+// present-board image and only once the board check says the board really is the present board. until it is
 // called with true, nothing touches GPIO14. calling it with true sets the pin low as an output.
 void relayAllowGpio14(bool allow);
 
@@ -33,7 +33,9 @@ void triggerRelay(RelayChannel ch, bool on);
 // relayStateMask returns the commanded state of the four relays, bit n for relay n+1.
 uint8_t relayStateMask();
 
-// relayRestore drives the relays to a saved state straight after initRelay() on a warm reset.
+// relayRestore switches on the relays set in a saved mask. a relay whose pin may not be driven yet
+// (GPIO14 before relayAllowGpio14(true)) is left off. the hub does not call it: the hub core
+// restores the relays itself through triggerRelay, with relay 3 held until the board check.
 void relayRestore(uint8_t mask);
 
 // a command is never taken as proof that a relay switched (see relay_proof.h). relaySetRailReader

@@ -1,9 +1,12 @@
-import { NextRequest, NextResponse } from 'next/server';
-import { SIGNED_IN_COOKIE } from '@/lib/signedIn';
-import { buildCsp, buildNonceCsp } from '@/lib/csp.mjs';
-import { isUuid } from '@/lib/uuid';
-import { themeScriptHash } from '@/lib/themeHash.mjs';
-import { APP_PATHS, isPrivateSurface, OTHER_PUBLIC_PATHS, SITE_PATHS, hostKind, nextFor, parseSplitConfig, routeRequest } from '@/lib/publicPaths';
+// relative imports with their file extensions and next/server.js by its file name, so lib/proxy.test.mts can load this file under the
+// node test runner and call proxy() itself. The build takes this spelling and the proxy bundle carries the whole of next/server, which
+// costs size and changes nothing the proxy does.
+import { NextRequest, NextResponse } from 'next/server.js';
+import { SIGNED_IN_COOKIE } from './lib/signedIn.ts';
+import { buildCsp, buildNonceCsp } from './lib/csp.mjs';
+import { isUuid } from './lib/uuid.ts';
+import { themeScriptHash } from './lib/themeHash.mjs';
+import { APP_PATHS, isPrivateSurface, OTHER_PUBLIC_PATHS, SITE_PATHS, hostKind, nextFor, parseSplitConfig, routeRequest } from './lib/publicPaths.ts';
 
 // the public site and the dashboard can answer on two addresses from this one deployment. The Host header is the only
 // thing compared with the two configured addresses and a redirect is built from a configured origin plus the path and
@@ -87,9 +90,9 @@ export function proxy(request: NextRequest) {
     return proceed(request, decision.pathname, url);
   }
 
-  // pass through Next.js internals, static files and any whitelisted path
-  // without checking auth - blocking these would break asset loading or cause
-  // an infinite redirect loop on the login page itself.
+  // the framework's files, Vercel's scripts, /api/, real files and the public pages pass with no session check. A path that is not
+  // private would also pass below, so this list is a second safeguard: a later change to the private list cannot lock out the sign-in
+  // page, the files it loads or the API.
   if (
     pathname.startsWith('/_next/') ||
     // Vercel serves its analytics script from /_vercel/. Redirecting it to the login page breaks the script locally.

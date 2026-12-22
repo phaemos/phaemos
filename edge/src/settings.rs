@@ -2,7 +2,7 @@
 //! the `Config` it returns. `Config` hides it when printed.
 
 use std::fmt;
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -31,6 +31,18 @@ impl fmt::Debug for Config {
     }
 }
 
+/// the longest input line the gateway will take. The proxy in front of the API takes a single post of
+/// at most 64 KiB and stamping adds `observed_at`, `boot` and `seq` (under 100 bytes), so 256 bytes are
+/// left for them. A real reading is a few kilobytes. The cap counts the bytes read and two later steps
+/// can make a reading longer. A byte that is not UTF-8 becomes the three bytes of U+FFFD when the line
+/// is decoded. Stamping writes the reading out again, so a number in an unusual form grows (`1e15`
+/// becomes `1000000000000000.0`). A reading that grows past the limit this way still goes in a batch.
+/// Sent on its own it is refused (413) and set aside in the rejected file, never lost quietly.
+pub const MAX_LINE_BYTES: usize = 64 * 1024 - 256;
+/// the largest key file read. A device key is well under a hundred bytes: a bigger file is the wrong
+/// file and is not read into memory.
+const KEY_FILE_MAX_BYTES: u64 = 4096;
+
 /// the key is sent in a header, so it must be one line of visible characters.
 fn clean_key(text: &str) -> Result<String, String> {
     let key = text.trim();
@@ -53,7 +65,15 @@ fn clean_key(text: &str) -> Result<String, String> {
 /// returns a message (never holding the key) when the file cannot be read, is readable by
 /// anyone else, belongs to another user or holds no usable key.
 pub fn read_key_file(path: &Path) -> Result<String, String> {
-    let mut file =
+    // the kind is checked before the open as well: opening a FIFO waits for a writer, so one left
+    // at the key's path would hang the start with no message. The checks on the open handle below
+    // still hold if the file is swapped after this one
+    let kind =
+        fs::metadata(path).map_err(|e| format!("cannot read key file {}: {e}", path.display()))?;
+    if !kind.is_file() {
+        return Err(format!("key file {} is not a regular file", path.display()));
+    }
+    let file =
         File::open(path).map_err(|e| format!("cannot read key file {}: {e}", path.display()))?;
     let meta = file
         .metadata()
@@ -80,9 +100,23 @@ pub fn read_key_file(path: &Path) -> Result<String, String> {
             }
         }
     }
+    read_capped(file, path)
+}
+
+/// reads at most one byte more than `KEY_FILE_MAX_BYTES` from `source`, so a file far bigger than any
+/// key (or one that never ends) is refused without being read in full.
+fn read_capped(source: impl Read, path: &Path) -> Result<String, String> {
     let mut text = String::new();
-    file.read_to_string(&mut text)
+    source
+        .take(KEY_FILE_MAX_BYTES + 1)
+        .read_to_string(&mut text)
         .map_err(|e| format!("cannot read key file {}: {e}", path.display()))?;
+    if text.len() as u64 > KEY_FILE_MAX_BYTES {
+        return Err(format!(
+            "key file {} is over {KEY_FILE_MAX_BYTES} bytes: it is not a device key",
+            path.display()
+        ));
+    }
     clean_key(&text)
 }
 
@@ -192,7 +226,7 @@ Options:
   --spool <path>            the spool file (default: STATE_DIRECTORY, else XDG_STATE_HOME/phaemos, else ~/.local/state/phaemos)
   --spool-max-mb <n>        the most the spool keeps, in MiB (default 8)
   --spool-max-age-hours <n> the oldest reading the spool keeps (default 168)
-  --max-line-bytes <n>      the longest input line (default 65536)
+  --max-line-bytes <n>      the longest input line, 1 to 65280 (default 65280)
   --allow-insecure-http     allow plain http:// (bench testing only: the key is not encrypted)
   --version                 print the version
   -h, --help                print this help
@@ -205,8 +239,10 @@ Each reading is stamped with the gateway's own boot, seq and observed_at before 
 when the server has a batch route and one at a time when it has not.
 
 Exit codes (the same meanings as phaemosctl where they apply):
-  0  every reading was forwarded or set aside and nothing is left in the spool
-  1  a failure: the spool or counter could not be used
+  0  nothing is left in the spool, the input ended without a read error and no reading was lost to a failed write
+  1  a failure on the gateway itself: the spool could not be opened or the boot counter could not be kept (the
+     gateway stops at once), the input could not be read or a reading could not be spooled (both give 1 even with
+     nothing left in the spool) or the last forwarding pass could not write a spool file and readings are left
   2  a usage error
   3  the server refused the key and readings are left in the spool
   6  the server refused the readings or the counter and readings are left in the spool
@@ -248,7 +284,7 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Pa
     let mut spool: Option<String> = None;
     let mut allow_insecure_http = false;
     let mut limits = Limits::default();
-    let mut max_line_bytes = 64 * 1024;
+    let mut max_line_bytes = MAX_LINE_BYTES;
     let args = split_equals(args);
     let mut iter = args.iter();
     while let Some(flag) = iter.next() {
@@ -302,6 +338,11 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Pa
     if limits.max_bytes == 0 || max_line_bytes == 0 {
         return Err("the caps must be above zero".to_string());
     }
+    if max_line_bytes > MAX_LINE_BYTES {
+        return Err(format!(
+            "--max-line-bytes is at most {MAX_LINE_BYTES}: the API cannot take a longer reading"
+        ));
+    }
     Ok(Parsed::Run(Box::new(Config {
         api_url,
         api_key,
@@ -316,7 +357,7 @@ pub fn parse(args: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Pa
 #[cfg(test)]
 mod tests {
     use super::{check_api_url, parse, read_key_file, resolve_key, Config, Parsed};
-    use std::path::PathBuf;
+    use crate::scratch::Scratch;
 
     fn cfg(list: &[String], env: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
         match parse(list, env)? {
@@ -333,12 +374,10 @@ mod tests {
         None
     }
 
-    fn temp_file(name: &str, content: &str, mode: u32) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("phaemos-edge-key-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("key");
+    /// a key file in a folder of the test's own, which goes when the value is dropped.
+    fn temp_file(name: &str, content: &str, mode: u32) -> Scratch {
+        let path = Scratch::new("key", name, "key");
+        std::fs::create_dir_all(path.dir()).unwrap();
         std::fs::write(&path, content).unwrap();
         #[cfg(unix)]
         {
@@ -523,7 +562,28 @@ mod tests {
         let loose = temp_file("linktarget", "filekey", 0o644);
         let link = loose.with_file_name("link");
         std::os::unix::fs::symlink(&loose, &link).unwrap();
-        assert!(read_key_file(&link).is_err());
+        // refused for the target's mode and not for being a link
+        let err = read_key_file(&link).unwrap_err();
+        assert!(
+            err.contains("mode 644") && err.contains("chmod 600"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_key_file_that_is_a_link_to_a_private_file_is_read_through_the_link() {
+        // a key kept behind a link (a mounted secret for example) is judged by its target, so a
+        // target only its owner can read is taken
+        let private = temp_file("linkprivate", "filekey\n", 0o600);
+        let link = private.with_file_name("link");
+        std::os::unix::fs::symlink(&private, &link).unwrap();
+        assert_eq!(read_key_file(&link).unwrap(), "filekey");
+        // a link that leads nowhere is reported as a file that cannot be read
+        let dangling = private.with_file_name("dangling");
+        std::os::unix::fs::symlink(private.with_file_name("missing"), &dangling).unwrap();
+        let err = read_key_file(&dangling).unwrap_err();
+        assert!(err.contains("cannot read key file"), "{err}");
     }
 
     #[test]
@@ -552,6 +612,47 @@ mod tests {
         ] {
             assert!(super::HELP.contains(needle), "{needle}");
         }
+    }
+
+    /// what `--help` says about one exit code, with its continuation lines joined.
+    fn exit_code_help(code: u8) -> String {
+        let mut text = String::new();
+        let mut inside = false;
+        for line in super::HELP.lines() {
+            if let Some(rest) = line.strip_prefix(&format!("  {code}  ")) {
+                inside = true;
+                text.push_str(rest);
+            } else if inside && line.starts_with("     ") {
+                text.push(' ');
+                text.push_str(line.trim());
+            } else {
+                inside = false;
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn the_exit_code_help_promises_no_more_than_the_gateway_returns() {
+        // `exit_for` in main gives 1 with nothing left in the spool only for an input that failed or a
+        // reading that could not be spooled. A spool file that could not be written gives 1 only when
+        // readings are left, so the help must not promise it for every run
+        let zero = exit_code_help(0);
+        assert!(zero.starts_with("nothing is left in the spool"), "{zero}");
+        assert!(!zero.contains("nothing failed"), "{zero}");
+        let one = exit_code_help(1);
+        let always = one
+            .find("even with nothing left in the spool")
+            .unwrap_or_else(|| panic!("{one}"));
+        let with_readings_left = one
+            .find("could not write a spool file and readings are left")
+            .unwrap_or_else(|| panic!("{one}"));
+        assert!(
+            one[..always].contains("the input could not be read")
+                && one[..always].contains("a reading could not be spooled"),
+            "{one}"
+        );
+        assert!(always < with_readings_left, "{one}");
     }
 
     #[test]
@@ -648,6 +749,87 @@ mod tests {
             )
             .unwrap();
             assert_eq!(config.api_key, "filekey");
+        }
+    }
+
+    #[test]
+    fn the_line_cap_must_be_between_one_and_the_apis_limit() {
+        let env = |name: &str| match name {
+            "PHAEMOS_DEVICE_KEY" => Some("k".to_string()),
+            "HOME" => Some("/h".to_string()),
+            _ => None,
+        };
+        let line = |n: &str| cfg(&args(&["--url", "https://a.b", "--max-line-bytes", n]), env);
+        assert!(line("0").unwrap_err().contains("above zero"));
+        assert_eq!(line("65280").unwrap().max_line_bytes, 65280);
+        assert!(line("65281").unwrap_err().contains("at most 65280"));
+        assert!(line("18446744073709551615").is_err());
+        assert_eq!(
+            cfg(&args(&["--url", "https://a.b"]), env)
+                .unwrap()
+                .max_line_bytes,
+            65280
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_key_file_bigger_than_any_key_is_refused_without_reading_it_all() {
+        let big = temp_file("bigkey", &"k".repeat(4097), 0o600);
+        let err = read_key_file(&big).unwrap_err();
+        assert!(err.contains("over 4096 bytes"), "{err}");
+        assert!(!err.contains("kkkk"));
+        let fits = temp_file("fitkey", &format!("{}\n", "k".repeat(4095)), 0o600);
+        assert_eq!(read_key_file(&fits).unwrap().len(), 4095);
+    }
+
+    /// a key file that never ends: it hands out key characters and fails once more than one byte past
+    /// the cap has been asked for, so a reader that goes on reading gets an error and not a refusal.
+    struct Endless {
+        given: u64,
+    }
+
+    impl std::io::Read for Endless {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.given > super::KEY_FILE_MAX_BYTES {
+                return Err(std::io::Error::other("read past the cap"));
+            }
+            buf.fill(b'k');
+            self.given += buf.len() as u64;
+            Ok(buf.len())
+        }
+    }
+
+    #[test]
+    fn a_key_file_is_read_no_further_than_one_byte_past_the_cap() {
+        let mut source = Endless { given: 0 };
+        let err = super::read_capped(&mut source, std::path::Path::new("/k")).unwrap_err();
+        assert!(err.contains("over 4096 bytes"), "{err}");
+        assert_eq!(source.given, 4097);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_fifo_at_the_key_path_is_refused_without_waiting_for_a_writer() {
+        let path = Scratch::new("key", "fifo", "key");
+        std::fs::create_dir_all(path.dir()).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(&*path)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let target = path.to_path_buf();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_key_file(&target));
+        });
+        if let Ok(result) = rx.recv_timeout(std::time::Duration::from_secs(5)) {
+            let err = result.unwrap_err();
+            assert!(err.contains("not a regular file"), "{err}");
+        } else {
+            // a writer releases the reader stuck in the open, so the test fails and does not hang
+            let _ = std::fs::OpenOptions::new().write(true).open(&*path);
+            panic!("reading the key file waited for a writer on a FIFO");
         }
     }
 }

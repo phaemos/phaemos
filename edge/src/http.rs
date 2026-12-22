@@ -45,11 +45,10 @@ impl UreqSender {
 /// reads the answer of the batch route:
 /// {"results": [{"index", "status", "outcome", "id", "code", "detail", "backlog"}], "stored", "duplicate", "refused"}
 /// with one result for each reading in the order sent. `status` is what a single post of that reading would
-/// have answered (201 stored, 200 duplicate, 409 or 422 refused).
-fn batch_items(body: &str) -> Vec<ItemResult> {
-    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
-        return Vec::new();
-    };
+/// have answered (201 stored, 200 duplicate, 409 or 422 refused). `None` when the body is not that answer
+/// at all (not JSON or no `results` list), for example a page from a proxy in front of the API.
+fn batch_items(body: &str) -> Option<Vec<ItemResult>> {
+    let value = serde_json::from_str::<serde_json::Value>(body).ok()?;
     value
         .get("results")
         .and_then(serde_json::Value::as_array)
@@ -72,7 +71,19 @@ fn batch_items(body: &str) -> Vec<ItemResult> {
                 })
                 .collect()
         })
-        .unwrap_or_default()
+}
+
+/// whether a 2xx body is the API's own answer to a single post: a JSON object holding the stored
+/// reading's `id` and `device_id` (201, both UUIDs written as strings) or `"status": "duplicate"`
+/// (200). A page from a proxy or captive portal answering 200 is not, nor is a JSON reply from
+/// something in front of the API that holds only a request id. Counting it as delivered would drop a
+/// reading the API never saw.
+fn is_api_answer(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body).is_ok_and(|v| {
+        let text = |key: &str| v.get(key).is_some_and(serde_json::Value::is_string);
+        (text("id") && text("device_id"))
+            || v.get("status").and_then(serde_json::Value::as_str) == Some("duplicate")
+    })
 }
 
 /// the batch route allows 1,200 readings a minute for one device, which is one reading every 50 ms. This is the
@@ -109,14 +120,22 @@ impl Sender for UreqSender {
                     .get("retry-after")
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_string);
-                let text = if (200..300).contains(&status) {
-                    response.body_mut().read_to_string().unwrap_or_default()
+                // a body that cannot be read in full (cut short, a reset) is treated like one that is
+                // not the API's answer: the caller resends one at a time and nothing is dropped
+                let items = if (200..300).contains(&status) {
+                    response
+                        .body_mut()
+                        .read_to_string()
+                        .ok()
+                        .and_then(|text| batch_items(&text))
                 } else {
-                    String::new()
+                    None
                 };
-                let items = batch_items(&text);
-                // stay inside the device's allowance on the next batch
-                if (200..300).contains(&status) {
+                // stay inside the device's allowance on the next batch. Only after the API's own
+                // answer: a page from something in front of it says nothing about what the API
+                // counted. The readings go one at a time next and the wait would leave them no time
+                // in the pass
+                if items.is_some() {
                     std::thread::sleep(pace(bodies.len(), began.elapsed()));
                 }
                 Ok(Some(BatchReply {
@@ -137,14 +156,23 @@ impl Sender for UreqSender {
             .header("Content-Type", "application/json")
             .send(body);
         match result {
-            Ok(response) => Ok(Reply {
-                status: response.status().as_u16(),
-                retry_after: response
-                    .headers()
-                    .get("retry-after")
-                    .and_then(|v| v.to_str().ok())
-                    .map(str::to_string),
-            }),
+            Ok(mut response) => {
+                let status = response.status().as_u16();
+                if (200..300).contains(&status) {
+                    let body = response.body_mut().read_to_string().ok();
+                    if !body.as_deref().is_some_and(is_api_answer) {
+                        return Err(format!("the server answered {status} but not with the API's answer (a proxy page or a body cut short), so the reading is not counted as delivered"));
+                    }
+                }
+                Ok(Reply {
+                    status,
+                    retry_after: response
+                        .headers()
+                        .get("retry-after")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string),
+                })
+            }
             // an error text never holds a header, but the key is scrubbed all the same
             Err(error) => Err(error.to_string().replace(&self.key, "<key>")),
         }
@@ -162,6 +190,9 @@ mod tests {
 
     /// the proxy test changes the environment, so the tests here run one at a time.
     static ENV: Mutex<()> = Mutex::new(());
+
+    /// the API's answer to a stored reading, cut down to the fields the sender looks for.
+    const CREATED: &str = "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 26\r\n\r\n{\"id\":\"u\",\"device_id\":\"d\"}";
 
     /// a one-shot server on 127.0.0.1 that answers with `reply` and sends the request text back.
     fn serve(reply: &'static str) -> (String, mpsc::Receiver<String>) {
@@ -280,7 +311,7 @@ mod tests {
         // a proxy that would catch the request if it were used. The variable is set for this process
         // only. The request must still go straight to the server.
         let (proxy, caught) = serve("HTTP/1.1 500 Proxy Was Used\r\nContent-Length: 0\r\n\r\n");
-        let (url, _) = serve("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n");
+        let (url, _) = serve(CREATED);
         std::env::set_var("HTTP_PROXY", &proxy);
         std::env::set_var("http_proxy", &proxy);
         std::env::set_var("ALL_PROXY", &proxy);
@@ -307,7 +338,7 @@ mod tests {
             r#"{"device_id":"c"}"#.to_string(),
         ];
         let reply = sender.send_batch(&lines).unwrap().unwrap();
-        let statuses: Vec<u16> = reply.items.iter().map(|i| i.status).collect();
+        let statuses: Vec<u16> = reply.items.unwrap().iter().map(|i| i.status).collect();
         assert_eq!((reply.status, statuses), (200, vec![201, 409, 422]));
         let request = seen.recv().unwrap();
         assert!(request.starts_with("POST /api/v1/telemetry/batch "));
@@ -359,7 +390,7 @@ mod tests {
             {"index":2,"status":409,"outcome":"refused","code":"replay_stale","detail":"x"},
             {"index":3,"status":422,"outcome":"refused","code":"observed_at_too_old","detail":"y"}],
             "stored":1,"duplicate":1,"refused":2}"#;
-        let items = super::batch_items(body);
+        let items = super::batch_items(body).unwrap();
         assert_eq!(items.len(), 4);
         assert_eq!(
             (items[0].status, items[0].backlog, items[0].code.clone()),
@@ -378,10 +409,11 @@ mod tests {
 
     #[test]
     fn batch_items_reads_what_it_can_and_nothing_else() {
-        assert_eq!(super::batch_items("not json").len(), 0);
-        assert_eq!(super::batch_items(r#"{"other":1}"#).len(), 0);
+        assert!(super::batch_items("not json").is_none());
+        assert!(super::batch_items(r#"{"other":1}"#).is_none());
+        assert!(super::batch_items("<html>200 OK</html>").is_none());
         assert_eq!(
-            super::batch_items(r#"{"results":[{"nope":1}]}"#)[0].status,
+            super::batch_items(r#"{"results":[{"nope":1}]}"#).unwrap()[0].status,
             0
         );
     }
@@ -396,5 +428,120 @@ mod tests {
         assert_eq!(pace(100, Duration::from_secs(9)), Duration::ZERO);
         assert_eq!(pace(1, Duration::ZERO), Duration::from_millis(50));
         assert_eq!(pace(10_000, Duration::ZERO), Duration::from_secs(6));
+    }
+
+    #[test]
+    fn a_single_2xx_that_is_not_the_apis_answer_is_not_counted_as_delivered() {
+        let _guard = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // a captive portal or proxy answering 200 with a page of its own
+        let (url, _) = serve(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<html></html>",
+        );
+        let error = UreqSender::new(&url, "k".to_string())
+            .send("{}")
+            .unwrap_err();
+        assert!(error.contains("not counted as delivered"), "{error}");
+        // an empty 2xx body is not the API's answer either
+        let (url, _) = serve("HTTP/1.1 201 Created\r\nContent-Length: 0\r\n\r\n");
+        assert!(UreqSender::new(&url, "k".to_string()).send("{}").is_err());
+        // nor is JSON from something in front of the API that holds only a request id
+        let (url, _) = serve(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 14\r\n\r\n{\"id\":\"req-1\"}",
+        );
+        assert!(UreqSender::new(&url, "k".to_string()).send("{}").is_err());
+    }
+
+    #[test]
+    fn a_single_2xx_whose_body_is_cut_short_is_not_counted_as_delivered() {
+        let _guard = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // the API's answer, but the connection closes 14 bytes before the length the head promised. A
+        // body that cannot be read in full proves nothing about what was stored
+        let (url, _) = serve(
+            "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: 40\r\n\r\n{\"id\":\"u\",\"device_id\":\"d\"}",
+        );
+        let error = UreqSender::new(&url, "k".to_string())
+            .send("{}")
+            .unwrap_err();
+        assert!(error.contains("not counted as delivered"), "{error}");
+    }
+
+    #[test]
+    fn the_apis_stored_and_duplicate_answers_are_delivered() {
+        let _guard = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (url, _) = serve(CREATED);
+        assert_eq!(
+            UreqSender::new(&url, "k".to_string())
+                .send("{}")
+                .unwrap()
+                .status,
+            201
+        );
+        let (url, _) =
+            serve("HTTP/1.1 200 OK\r\nContent-Length: 22\r\n\r\n{\"status\":\"duplicate\"}");
+        assert_eq!(
+            UreqSender::new(&url, "k".to_string())
+                .send("{}")
+                .unwrap()
+                .status,
+            200
+        );
+    }
+
+    #[test]
+    fn a_batch_2xx_that_is_not_the_apis_answer_has_no_results() {
+        let _guard = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (url, _) = serve(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<html></html>",
+        );
+        let reply = UreqSender::new(&url, "k".to_string())
+            .send_batch(&[r#"{"device_id":"a"}"#.to_string()])
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply.status, 200);
+        assert!(reply.items.is_none());
+    }
+
+    #[test]
+    fn only_an_answer_from_the_api_is_followed_by_the_wait_for_its_allowance() {
+        use std::time::{Duration, Instant};
+        let _guard = ENV
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lines: Vec<String> = (0..100)
+            .map(|i| format!(r#"{{"device_id":"n{i}"}}"#))
+            .collect();
+        // a page in place of the answer to a batch of 100: no wait (it would be 5 s), so the pass has
+        // time to send the readings one at a time
+        let (url, _) = serve(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<html></html>",
+        );
+        let began = Instant::now();
+        let reply = UreqSender::new(&url, "k".to_string())
+            .send_batch(&lines)
+            .unwrap()
+            .unwrap();
+        assert!(reply.items.is_none());
+        assert!(
+            began.elapsed() < Duration::from_secs(4),
+            "waited {:?} after a page",
+            began.elapsed()
+        );
+        // the API's answer is followed by the wait: 50 ms a reading
+        let (url, _) = serve("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 43\r\n\r\n{\"results\":[{\"status\":201},{\"status\":201}]}");
+        let began = Instant::now();
+        let reply = UreqSender::new(&url, "k".to_string())
+            .send_batch(&lines[..2])
+            .unwrap()
+            .unwrap();
+        assert_eq!(reply.items.map(|items| items.len()), Some(2));
+        assert!(began.elapsed() >= Duration::from_millis(100));
     }
 }

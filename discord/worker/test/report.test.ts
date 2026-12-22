@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { REPORT_COOLDOWN_MS, buildModalId, modalValue, parseModalId, webhookTarget } from "../src/report.ts";
+import {
+  REPORT_COOLDOWN_MS,
+  ReportLimiter,
+  buildModalId,
+  modalValue,
+  parseModalId,
+  webhookTarget,
+} from "../src/report.ts";
 import {
   ALICE,
   BOB,
@@ -286,4 +293,41 @@ test("modal values are found in a label or an old style row", () => {
   assert.equal(modalValue([{ type: 18, component: { custom_id: "why", value: "b" } }], "why"), "b");
   assert.equal(modalValue([{ custom_id: "other", value: "c" }], "why"), undefined);
   assert.equal(modalValue("nope", "why"), undefined);
+});
+
+// the limits live in one isolate's memory (see "How far the report and ticket limits reach" in the README).
+// each Harness builds its own app, as a new isolate does, so these tests pin what that means.
+test("report: the one a minute limit is per instance and starts empty in a new one", async () => {
+  const first = new Harness();
+  const second = new Harness();
+  for (const h of [first, second]) h.router = () => json({});
+  second.clock = first.clock;
+  assert.ok(
+    shape(await first.send(command("report", [str("details", "one")]))).content.startsWith("Thank you."),
+  );
+  assert.ok(
+    shape(await first.send(command("report", [str("details", "two")]))).content.startsWith("Please wait"),
+  );
+  // a second instance running at the same moment has its own list and lets the same member through
+  assert.ok(
+    shape(await second.send(command("report", [str("details", "three")]))).content.startsWith("Thank you."),
+  );
+  // a replaced instance (a recycle or a deploy) starts with an empty list
+  const recycled = new Harness();
+  recycled.router = () => json({});
+  recycled.clock = first.clock;
+  assert.ok(
+    shape(await recycled.send(command("report", [str("details", "four")]))).content.startsWith("Thank you."),
+  );
+  assert.equal(hook(first).length + hook(second).length + hook(recycled).length, 3);
+});
+
+test("report: a full list drops its oldest member, who is then no longer limited", () => {
+  const limiter = new ReportLimiter();
+  const now = 1_000_000;
+  assert.equal(limiter.tryTake("member-0", now), true);
+  assert.equal(limiter.tryTake("member-0", now), false);
+  for (let i = 1; i <= 5000; i++) limiter.tryTake(`member-${i}`, now);
+  assert.equal(limiter.tryTake("member-0", now), true);
+  assert.equal(limiter.tryTake("member-5000", now), false);
 });

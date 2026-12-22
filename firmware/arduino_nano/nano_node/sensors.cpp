@@ -6,6 +6,8 @@
 // call site.
 
 #include "sensors.h"
+#include "bme280_comp.h"
+#include "nano_logic.h"
 #include <Wire.h>
 #include <string.h>
 
@@ -62,17 +64,7 @@ static const uint8_t CONFIG_VALUE    = 0x00;
 static const uint8_t  REG_RESET_CMD   = 0xB6;
 static const unsigned long RESET_STARTUP_MS = 3UL;
 
-// data sheet range of the compensated values, used for the BME_RANGE bit.  temperature is in
-// hundredths of a degree and pressure in pascals, the units the integer compensation returns.
-static const int32_t RANGE_T_MIN_CENTI = -4000;
-static const int32_t RANGE_T_MAX_CENTI = 8500;
-static const int32_t RANGE_P_MIN_PA    = 30000L;
-static const int32_t RANGE_P_MAX_PA    = 110000L;
-static const int32_t RANGE_H_MAX_Q22   = 419430400L;  // 100 %RH as the Q22.10 value, where the output is clamped
-// a working part in condensing air can compute a little over 100 per cent, so the bit is only set
-// when the value before the clamp is under -5 or over 105 per cent (1 per cent is 4194304).
-static const int32_t RANGE_H_MIN_Q22_BAD = -20971520L;
-static const int32_t RANGE_H_MAX_Q22_BAD = 440401920L;
+// the data sheet range used for the BME_RANGE bit is in bme280_comp.h beside the compensation.
 
 // nominal value of the internal band gap reference.  it varies by about 10 per cent between
 // chips (1.0 V to 1.2 V in the data sheet) so VCC is only as good as this number.  measure
@@ -120,12 +112,7 @@ static bool     soft_reset_tried = false;
 static uint8_t  reads_since_asleep = 255;
 static uint8_t  asleep_hold = 0;
 
-static uint16_t dig_T1, dig_P1;
-static int16_t  dig_T2, dig_T3;
-static int16_t  dig_P2, dig_P3, dig_P4, dig_P5, dig_P6, dig_P7, dig_P8, dig_P9;
-static uint8_t  dig_H1, dig_H3;
-static int16_t  dig_H2, dig_H4, dig_H5;
-static int8_t   dig_H6;
+static Bme280Calib cal;
 
 // a stuck bus makes the Wire timeout fire (see setup in nano_node.ino).
 // report it as a failure and clear the flag so the next transfer can try again.
@@ -214,30 +201,30 @@ static bool identifyAndLoad(uint8_t addr) {
     if (!readRegs(REG_CALIB_TP, c, 24)) {
         return false;
     }
-    dig_T1 = le16(&c[0]);
-    dig_T2 = (int16_t)le16(&c[2]);
-    dig_T3 = (int16_t)le16(&c[4]);
-    dig_P1 = le16(&c[6]);
-    dig_P2 = (int16_t)le16(&c[8]);
-    dig_P3 = (int16_t)le16(&c[10]);
-    dig_P4 = (int16_t)le16(&c[12]);
-    dig_P5 = (int16_t)le16(&c[14]);
-    dig_P6 = (int16_t)le16(&c[16]);
-    dig_P7 = (int16_t)le16(&c[18]);
-    dig_P8 = (int16_t)le16(&c[20]);
-    dig_P9 = (int16_t)le16(&c[22]);
+    cal.T1 = le16(&c[0]);
+    cal.T2 = (int16_t)le16(&c[2]);
+    cal.T3 = (int16_t)le16(&c[4]);
+    cal.P1 = le16(&c[6]);
+    cal.P2 = (int16_t)le16(&c[8]);
+    cal.P3 = (int16_t)le16(&c[10]);
+    cal.P4 = (int16_t)le16(&c[12]);
+    cal.P5 = (int16_t)le16(&c[14]);
+    cal.P6 = (int16_t)le16(&c[16]);
+    cal.P7 = (int16_t)le16(&c[18]);
+    cal.P8 = (int16_t)le16(&c[20]);
+    cal.P9 = (int16_t)le16(&c[22]);
 
     if (is_bme280) {
         uint8_t h[7];
-        if (!readRegs(REG_CALIB_H1, &dig_H1, 1) || !readRegs(REG_CALIB_H2, h, 7)) {
+        if (!readRegs(REG_CALIB_H1, &cal.H1, 1) || !readRegs(REG_CALIB_H2, h, 7)) {
             return false;
         }
-        dig_H2 = (int16_t)le16(&h[0]);
-        dig_H3 = h[2];
+        cal.H2 = (int16_t)le16(&h[0]);
+        cal.H3 = h[2];
         // H4 and H5 share the nibbles of register 0xE5.
-        dig_H4 = (int16_t)(((int8_t)h[3] << 4) | (h[4] & 0x0F));
-        dig_H5 = (int16_t)(((int8_t)h[5] << 4) | (h[4] >> 4));
-        dig_H6 = (int8_t)h[6];
+        cal.H4 = (int16_t)(((int8_t)h[3] << 4) | (h[4] & 0x0F));
+        cal.H5 = (int16_t)(((int8_t)h[5] << 4) | (h[4] >> 4));
+        cal.H6 = (int8_t)h[6];
     }
 
     return true;
@@ -402,72 +389,26 @@ BME280Data readBME280Nano() {
         return result;
     }
 
-    // integer compensation from the Bosch datasheets.  it avoids pulling in
-    // 64-bit maths that the 8-bit AVR core handles slowly and in more flash.
-    int32_t var1 = (((adc_T >> 3) - ((int32_t)dig_T1 << 1)) * (int32_t)dig_T2) >> 11;
-    int32_t var2 = (((((adc_T >> 4) - (int32_t)dig_T1) * ((adc_T >> 4) - (int32_t)dig_T1)) >> 12)
-                    * (int32_t)dig_T3) >> 14;
-    int32_t t_fine = var1 + var2;
-    int32_t t_centi = (t_fine * 5 + 128) >> 8;
-
-    var1 = (t_fine >> 1) - 64000;
-    var2 = (((var1 >> 2) * (var1 >> 2)) >> 11) * (int32_t)dig_P6;
-    var2 = var2 + ((var1 * (int32_t)dig_P5) << 1);
-    var2 = (var2 >> 2) + ((int32_t)dig_P4 << 16);
-    var1 = ((((int32_t)dig_P3 * (((var1 >> 2) * (var1 >> 2)) >> 13)) >> 3)
-            + (((int32_t)dig_P2 * var1) >> 1)) >> 18;
-    var1 = ((32768 + var1) * (int32_t)dig_P1) >> 15;
-    if (var1 == 0) {
+    // integer compensation from the Bosch data sheets, in bme280_comp.h so the host test checks it.
+    int32_t adc_H = is_bme280 ? (((int32_t)d[6] << 8) | d[7]) : 0;
+    Bme280Values v;
+    Bme280CompResult comp = bme280_compensate(&cal, is_bme280, adc_T, adc_P, adc_H, &v);
+    if (comp == BME280_COMP_ZERO_DIVISOR) {
         result.status = ST_BME_RANGE;   // a zero divisor means the raw word cannot be a real pressure
         return result;
     }
-    uint32_t p = (((uint32_t)(((int32_t)1048576) - adc_P) - (uint32_t)(var2 >> 12))) * 3125;
-    if (p < 0x80000000UL) {
-        p = (p << 1) / (uint32_t)var1;
-    } else {
-        p = (p / (uint32_t)var1) * 2;
-    }
-    var1 = ((int32_t)dig_P9 * ((int32_t)(((p >> 3) * (p >> 3)) >> 13))) >> 12;
-    var2 = ((int32_t)(p >> 2) * (int32_t)dig_P8) >> 13;
-    p = (uint32_t)((int32_t)p + ((var1 + var2 + (int32_t)dig_P7) >> 4));
-
-    bool in_range = t_centi >= RANGE_T_MIN_CENTI && t_centi <= RANGE_T_MAX_CENTI
-                    && p >= (uint32_t)RANGE_P_MIN_PA && p <= (uint32_t)RANGE_P_MAX_PA;
-
-    float humidity = -1.0f;
-    if (is_bme280) {
-        int32_t adc_H = ((int32_t)d[6] << 8) | d[7];
-        int32_t v = t_fine - 76800;
-        v = (((((adc_H << 14) - ((int32_t)dig_H4 << 20) - ((int32_t)dig_H5 * v)) + 16384) >> 15)
-             * (((((((v * (int32_t)dig_H6) >> 10) * (((v * (int32_t)dig_H3) >> 11) + 32768)) >> 10)
-                  + 2097152) * (int32_t)dig_H2 + 8192) >> 14));
-        v = v - (((((v >> 15) * (v >> 15)) >> 7) * (int32_t)dig_H1) >> 4);
-        // the data sheet clamps here.  the range check looks before the clamp, because a
-        // clamped value always passes it and would hide an impossible reading.  the printed value is
-        // still clamped to 0 to 100 inside the allowed band.
-        if (v < RANGE_H_MIN_Q22_BAD || v > RANGE_H_MAX_Q22_BAD) {
-            in_range = false;
-        }
-        if (v < 0) {
-            v = 0;
-        }
-        if (v > RANGE_H_MAX_Q22) {
-            v = RANGE_H_MAX_Q22;
-        }
-        humidity = (v >> 12) / 1024.0f;  // Q22.10 -> %RH
-    }
 
     failed_reads = 0;
-    if (!in_range) {
+    if (comp != BME280_COMP_OK) {
         // impossible values never leave the node as readings.
         result.status = ST_BME_RANGE;
         return result;
     }
 
-    result.temperature = t_centi / 100.0f;
-    result.pressure    = p / 100.0f;  // Pa -> hPa
+    result.temperature = v.t_centi / 100.0f;
+    result.pressure    = v.p_pa / 100.0f;  // Pa -> hPa
     if (is_bme280) {
-        result.humidity     = humidity;
+        result.humidity     = (v.h_q22 >> 12) / 1024.0f;  // Q22.10 -> %RH
         result.has_humidity = true;
     }
     result.ok = true;
@@ -546,5 +487,5 @@ int readMoisture() {
 // resistance range, values below ~500 correspond to the sensor being partially
 // submerged.  Lower threshold = more sensitive to moisture; higher = less.
 bool isWaterDetected(int moisture) {
-    return moisture < 500;
+    return nano_water_detected((int16_t)moisture);
 }

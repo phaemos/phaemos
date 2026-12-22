@@ -24,7 +24,8 @@ from app.services import signin_guard, token_access
 # header), so nothing else is exempt. A new entry here needs the same reason
 EXEMPT = frozenset({("POST", "/api/v1/telemetry"), ("POST", "/api/v1/telemetry/batch")})
 
-# bodies larger than this are not read here. Every JSON route is far below it. A firmware upload is multipart and skipped
+# a body declared larger than this is not read here and one that runs past it is refused. Every JSON route is far below
+# it. A firmware upload is multipart and skipped
 _MAX_BODY_TO_CHECK = 1_000_000
 
 
@@ -106,6 +107,20 @@ def _has_nul(data: bytes) -> bool:
     return b"\x00" in data or b"\\u0000" in data.lower()
 
 
+def _declared_over(length: str | None) -> bool:
+    # only a plain length over the limit lets a body past unread. No length (a chunked body) or one that is not plain
+    # digits is read and counted, so leaving the header out or garbling it cannot step round the check
+    if length is None:
+        return False
+    length = length.strip()
+    # isdigit() alone takes digits such as a superscript two, which int() refuses
+    if not (length.isascii() and length.isdigit()):
+        return False
+    # leading zeros are padding and not size. 18 significant digits keep int() cheap and are far past the limit
+    significant = length.lstrip("0")
+    return len(significant) > 18 or int(significant or "0") > _MAX_BODY_TO_CHECK
+
+
 class NulGuard:
     def __init__(self, app: ASGIApp):
         self.app = app
@@ -121,19 +136,25 @@ class NulGuard:
             await self._refuse(scope, receive, send)
             return
         headers = Headers(scope=scope)
-        ctype = headers.get("content-type", "")
-        length = headers.get("content-length")
+        # the main type as parsed, so a parameter such as `; x=multipart/` cannot pass a JSON body off as a file upload
+        main_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if (
             scope["method"] in ("POST", "PUT", "PATCH", "DELETE")
-            and "multipart/" not in ctype
-            and length is not None and length.isdigit() and 0 < int(length) <= _MAX_BODY_TO_CHECK
+            and not main_type.startswith("multipart/")
+            and not _declared_over(headers.get("content-length"))
         ):
-            chunks, more = [], True
+            chunks, more, total = [], True, 0
             while more:
                 message = await receive()
                 if message["type"] == "http.disconnect":
                     return
-                chunks.append(message.get("body", b""))
+                chunk = message.get("body", b"")
+                total += len(chunk)
+                # the declared length is not trusted: a body that runs past the limit is refused and never held whole
+                if total > _MAX_BODY_TO_CHECK:
+                    await self._refuse_too_large(scope, send)
+                    return
+                chunks.append(chunk)
                 more = message.get("more_body", False)
             body = b"".join(chunks)
             if _has_nul(body):
@@ -158,6 +179,15 @@ class NulGuard:
             "request_id": scope.get("state", {}).get("request_id"),
         }).encode()
         await send({"type": "http.response.start", "status": 422,
+                    "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
+
+    async def _refuse_too_large(self, scope: Scope, send: Send):
+        body = json.dumps({
+            "code": "payload_too_large", "detail": "The request body is larger than this route accepts.",
+            "request_id": scope.get("state", {}).get("request_id"),
+        }).encode()
+        await send({"type": "http.response.start", "status": 413,
                     "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
 

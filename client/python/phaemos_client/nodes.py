@@ -29,6 +29,36 @@ HEALTHY: dict[str, tuple[float, float]] = {
     "vib_magnitude": (0.08, 0.02),
 }
 
+# a normal draw has no ends, but the API drops a value outside the range the part can give
+# (backend/app/schemas/telemetry.py). An angle is circular, so it wraps round: clamping it would
+# pile readings up at 0 and 360. A quantity that cannot be negative is floored at zero
+CIRCULAR: dict[str, float] = {"shaft_angle": 360.0}
+NON_NEGATIVE: frozenset[str] = frozenset(
+    {
+        "humidity",
+        "bus_voltage",
+        "distance_mm",
+        "gas_level",
+        "sound_level",
+        "light_level",
+        "moisture_level",
+        "fft_peak_hz",
+        "vib_magnitude",
+    }
+)
+
+
+def bounded(field: str, value: float) -> float:
+    """A drawn value rounded to three places and kept inside what the part can report."""
+    value = round(value, 3)
+    if field in CIRCULAR:
+        # the value is already rounded, so the remainder is too and can never round up to a full turn
+        value = round(value % CIRCULAR[field], 3)
+    elif field in NON_NEGATIVE and value <= 0.0:
+        # <= also turns a rounded -0.0 into a plain zero
+        value = 0.0
+    return value
+
 
 @dataclass(frozen=True)
 class Node:

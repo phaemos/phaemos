@@ -34,6 +34,9 @@ bool okPass(const char* v) {
     return (n == 0 || (n >= 8 && n <= PROV_PASS_MAX)) && printable(v, n);
 }
 bool okUrl(const char* v, bool allowPlain) {
+    // the whole address has to fit its field. the host and path limits below would still let 172
+    // characters through (more with a zero-padded port)
+    if (strlen(v) > PROV_URL_MAX) return false;
     // refused, not stripped: the server answers 404 for /api/v1/telemetry/ (it no longer redirects a
     // trailing slash), so an address that ends in one would fail on every post
     if (v[0] != 0 && v[strlen(v) - 1] == '/') return false;
@@ -94,10 +97,12 @@ ProvResult provLine(ProvFields* f, const char* line, bool allowPlain, char* repl
     const char* cmd = buf;
 
     if (strcmp(cmd, "SHOW") == 0) {
-        snprintf(reply, replyCap, "SSID %s | PASS %s | URL %s | ID %s | KEY %s",
+        // the address goes last: a reply of PROV_REPLY_BYTES cuts a long one short and every other
+        // field fits ahead of it (at most 118 characters up to the address)
+        snprintf(reply, replyCap, "SSID %s | PASS %s | ID %s | KEY %s | URL %s",
                  (f->have & 1) ? f->ssid : "not set", (f->have & 2) ? "set" : "not set",
-                 (f->have & 4) ? f->url : "not set", (f->have & 8) ? f->id : "not set",
-                 (f->have & 16) ? "set" : "not set");
+                 (f->have & 8) ? f->id : "not set", (f->have & 16) ? "set" : "not set",
+                 (f->have & 4) ? f->url : "not set");
         return PR_INFO;
     }
     if (strcmp(cmd, "HELP") == 0) {
@@ -139,6 +144,7 @@ ProvResult provLine(ProvFields* f, const char* line, bool allowPlain, char* repl
                       ? "ERR URL must not end in a slash: the server answers 404 for /api/v1/telemetry/. leave the slash off"
                       : (allowPlain ? "ERR URL must be a valid http:// or https:// address"
                                     : "ERR URL must be an https:// address with a host name");
+            if (strlen(value) > PROV_URL_MAX) why = "ERR URL must be at most 159 characters";
         }
         else if (fl.bit == 8)  { ok = okId(value);                why = "ERR ID must be 1 to 39 letters, digits, - or _"; }
         else                   { ok = okKey(value);               why = "ERR KEY rejected (16 to 96 characters from letters, digits and - _ . ~ + / =)"; }

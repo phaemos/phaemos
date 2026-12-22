@@ -8,17 +8,17 @@ This document lists every sensor used across all four Phaemos nodes, with interf
 
 | Sensor | Model | Interface | I2C Address | Library (Arduino IDE) | Measures | Units | Typical Range | Datasheet |
 |---|---|---|---|---|---|---|---|---|
-| Barometric pressure / humidity / temperature | BME280 | I2C | 0x76 | Adafruit BME280 | Temperature, humidity, pressure | degC, %, hPa | -40 to 85 degC / 0-100% RH / 300-1100 hPa | [link to datasheet] |
-| Accelerometer / gyroscope | MPU6050 | I2C | 0x68 | Adafruit MPU6050 or I2Cdev | Acceleration (3-axis), angular rate (3-axis), temperature | m/s^2, deg/s | +/-2g to +/-16g (accel) / +/-250 to +/-2000 deg/s (gyro) | [link to datasheet] |
+| Barometric pressure / humidity / temperature | BME280 (a BMP280 is accepted, without humidity) | I2C | 0x76, then 0x77 | Adafruit BME280 and Adafruit BMP280 | Temperature, humidity, pressure | degC, %, hPa | -40 to 85 degC / 0-100% RH / 300-1100 hPa | [link to datasheet] |
+| Accelerometer / gyroscope | MPU6050 | I2C | 0x68 | Adafruit MPU6050 | Acceleration (3-axis), angular rate (3-axis) | g, deg/s | +/-8 g and +/-500 deg/s as the firmware sets them | [link to datasheet] |
 | Current / power monitor | INA219 | I2C | 0x40 | Adafruit INA219 | Bus voltage, shunt current, power | V, mA, mW | 0-26V bus / 0-3.2A (with 0.1 ohm shunt) | [link to datasheet] |
-| Microphone (sound level) | MAX4466 | Analog | n/a | n/a (analogRead) | Sound pressure level (amplified) | ADC counts (0-4095) | Dependent on gain pot setting | [link to datasheet] |
+| Microphone (sound level) | MAX4466 | Analogue | n/a | n/a (analogRead) | Sound pressure level (amplified) | ADC counts (0-4095) | Dependent on gain pot setting | [link to datasheet] |
 | Infrared thermometer | MLX90614 | I2C | 0x5A | Adafruit MLX90614 | Object temperature, ambient temperature | degC | -70 to 380 degC (object) | [link to datasheet] |
 | Time-of-flight distance | VL53L0X | I2C | 0x29 | Adafruit VL53L0X | Distance to object | mm | 30-1200 mm (up to 2000 mm in long range mode) | [link to datasheet] |
-| Gas / smoke sensor | MQ-2 | Analog + Digital | n/a | n/a (analogRead + digitalRead) | LPG, propane, methane, smoke concentration | ppm (calibrated) / raw ADC | 300-10000 ppm (varies by gas) | [link to datasheet] |
-| Magnetic rotary encoder | AS5600 | I2C | 0x36 | AS5600 library (RobTillaart) | Shaft angle, calculated RPM | degrees (0-360), RPM | 0-360 degrees continuous | [link to datasheet] |
-| Light-dependent resistor | LDR (GL5528 or similar) | Analog | n/a | n/a (analogRead) | Ambient light level | ADC counts (0-4095) | ~10 lux to ~100 klux (resistance 1M to 10k ohm) | [link to datasheet] |
+| Gas / smoke sensor | MQ-2 | Analogue + Digital | n/a | n/a (analogRead + digitalRead) | Relative level of LPG, propane, methane and smoke, plus the module's own comparator output | Counts 0-1023 (the 12-bit reading scaled down, uncalibrated, not ppm) and a boolean alarm | The module senses about 300-10000 ppm. The firmware has no ppm calibration | [link to datasheet] |
+| Magnetic rotary encoder | AS5600 | I2C | 0x36 | n/a (own Wire driver, `sensors/as5600.cpp`) | Shaft angle, calculated RPM | degrees (0-360), RPM | 0-360 degrees continuous | [link to datasheet] |
+| Light-dependent resistor | LDR (GL5528 or similar) | Analogue | n/a | n/a (analogRead) | Ambient light level | ADC counts (0-4095) | ~10 lux to ~100 klux (resistance 1M to 10k ohm) | [link to datasheet] |
 | Contact temperature probe | DS18B20 | OneWire (GPIO4) | n/a | DallasTemperature + OneWire | Temperature | degC | -55 to 125 degC | [link to datasheet] |
-| Soil / water moisture | FC-28 | Analog | n/a | n/a (analogRead) | Moisture level, water presence | ADC counts (0-4095), boolean | Dry ~1023 / Wet ~300 (at 3.3V) | [link to datasheet] |
+| Soil / water moisture | FC-28 | Analogue | n/a | n/a (analogRead) | Moisture level, water presence | ADC counts (0-4095), boolean | Dry about 3950, damp about 2180-3040, in water about 1270-1700 (worked out from the Nano's figures, not measured) | [link to datasheet] |
 
 ---
 
@@ -26,7 +26,7 @@ This document lists every sensor used across all four Phaemos nodes, with interf
 
 | Sensor | Model | Interface | I2C Address | Library (STM32CubeIDE HAL) | Measures | Units | Typical Range | Datasheet |
 |---|---|---|---|---|---|---|---|---|
-| Accelerometer / gyroscope | MPU6050 | I2C1 (PB6/PB7) | 0x68 | Custom HAL_I2C driver or I2Cdev port | Acceleration (3-axis), angular rate (3-axis); FFT processed to vib_magnitude and fft_peak_hz | m/s^2, deg/s, Hz | +/-2g to +/-16g / +/-250 to +/-2000 deg/s | [link to datasheet] |
+| Accelerometer / gyroscope | MPU6050 | I2C1 (PB6 SCL, PB7 SDA) | 0x68 | Own HAL_I2C driver (`Core/Src/mpu6050_driver.c`) | Acceleration (3-axis) at 100 Hz, processed into the magnitude, the RMS per axis, one peak (the largest absolute sample on any axis) and the FFT peak | g, Hz | +/-2 g and +/-250 deg/s as the firmware sets them | [link to datasheet] |
 
 ---
 
@@ -34,9 +34,9 @@ This document lists every sensor used across all four Phaemos nodes, with interf
 
 | Sensor | Model | Interface | I2C Address | Library (Arduino IDE) | Measures | Units | Typical Range | Datasheet |
 |---|---|---|---|---|---|---|---|---|
-| Barometric pressure / humidity / temperature | BME280 | I2C (A4/A5) | 0x76 | Adafruit BME280 | Temperature, humidity, pressure | degC, %, hPa | -40 to 85 degC / 0-100% RH / 300-1100 hPa | [link to datasheet] |
-| Light-dependent resistor | LDR (GL5528 or similar) | Analog (A0) | n/a | n/a (analogRead) | Ambient light level | ADC counts (0-1023 at 10-bit) | ~10 lux to ~100 klux | [link to datasheet] |
-| Soil / water moisture | FC-28 | Analog (A1) | n/a | n/a (analogRead) | Moisture level | ADC counts (0-1023 at 10-bit) | Dry ~1023 / Wet ~300 | [link to datasheet] |
+| Barometric pressure / humidity / temperature | BME280 (a BMP280 is accepted, without humidity) | I2C (A4/A5) | 0x76, then 0x77 | Own Wire driver (`sensors.cpp`) | Temperature, humidity, pressure | degC, %, hPa | -40 to 85 degC / 0-100% RH / 300-1100 hPa | [link to datasheet] |
+| Light-dependent resistor | LDR (GL5528 or similar) | Analogue (A0) | n/a | n/a (analogRead) | Ambient light level | ADC counts (0-1023 at 10-bit) | ~10 lux to ~100 klux | [link to datasheet] |
+| Soil / water moisture | FC-28 | Analogue (A1) | n/a | n/a (analogRead) | Moisture level | ADC counts (0-1023 at 10-bit) | Dry ~1023 / Wet ~300 | [link to datasheet] |
 
 ---
 
@@ -44,7 +44,7 @@ This document lists every sensor used across all four Phaemos nodes, with interf
 
 | Sensor | Model | Interface | I2C Address | Library (MicroPython) | Measures | Units | Typical Range | Datasheet |
 |---|---|---|---|---|---|---|---|---|
-| Barometric pressure / humidity / temperature | BME280 | I2C0 (GP4/GP5) | 0x76 | micropython-bme280 (unofficial) | Temperature, humidity, pressure | degC, %, hPa | -40 to 85 degC / 0-100% RH / 300-1100 hPa | [link to datasheet] |
+| Barometric pressure / humidity / temperature | BME280 | I2C0 (GP4/GP5) | 0x76 | Own driver (`bme280.py`, BME280 and BMP280) | Temperature, humidity, pressure | degC, %, hPa | -40 to 85 degC / 0-100% RH / 300-1100 hPa | [link to datasheet] |
 | Light-dependent resistor | LDR (GL5528 or similar) | ADC (GP26/ADC0) | n/a | machine.ADC | Ambient light level | ADC counts (0-65535 at 16-bit) | ~10 lux to ~100 klux | [link to datasheet] |
 | OLED display | SSD1306 | I2C0 (GP4/GP5) | 0x3C | ssd1306 MicroPython driver | n/a (output device, not a sensor) | n/a | 128x64 pixel display | [link to datasheet] |
 
@@ -56,13 +56,16 @@ The following I2C addresses are used across the Phaemos nodes:
 
 | Address | Device | Node |
 |---|---|---|
+| 0x20 | MCP23017 port expander (revised board only) | ESP32 |
 | 0x29 | VL53L0X | ESP32 |
 | 0x36 | AS5600 | ESP32 |
 | 0x3C | SSD1306 OLED | ESP32, Pico 2W |
 | 0x40 | INA219 | ESP32 |
+| 0x41 | Second INA219, relay and strip rail (revised board only, no driver yet) | ESP32 |
 | 0x5A | MLX90614 | ESP32 |
 | 0x68 | MPU6050 | ESP32, STM32 |
 | 0x76 | BME280 | ESP32, Nano, Pico 2W |
+| 0x77 | BME280 with SDO high (the ESP32 and the Nano try it when 0x76 does not answer) | ESP32, Nano |
 
 **Handling address conflicts on the same bus:**
 

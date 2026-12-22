@@ -817,7 +817,7 @@ _GUARDED = re.compile(r"SELECT \$q\$(.*?)\$q\$\s*(WHERE.*?)\\gexec", re.S)
 
 @pytest.mark.parametrize("name", [
     "012_health.sql", "015_fault_alerts_and_links.sql", "020_open_alert_unique.sql", "021_vibration_clipping.sql",
-    "028_alert_state.sql", "029_stateful_rule_alerts.sql",
+    "028_alert_state.sql", "029_stateful_rule_alerts.sql", "042_hub_board_flags.sql",
 ])
 def test_no_alter_table_is_sent_unguarded(name):
     source = re.sub(r"--[^\n]*", "", (MIGRATIONS / name).read_text())
@@ -828,7 +828,7 @@ def test_no_alter_table_is_sent_unguarded(name):
 
 @pytest.mark.parametrize("name", [
     "012_health.sql", "015_fault_alerts_and_links.sql", "020_open_alert_unique.sql", "021_vibration_clipping.sql",
-    "028_alert_state.sql", "029_stateful_rule_alerts.sql",
+    "028_alert_state.sql", "029_stateful_rule_alerts.sql", "042_hub_board_flags.sql",
 ])
 def test_every_guard_finds_nothing_to_do_on_an_up_to_date_database(db, name):
     source = re.sub(r"--[^\n]*", "", (MIGRATIONS / name).read_text())

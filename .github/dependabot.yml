@@ -180,6 +180,129 @@ updates:
     commit-message:
       prefix: "chore"
 
+  # the monitoring stack's compose file sits in its own folder, which the /infra entry above does
+  # not read. A new major version arrives as its own pull request. The CI job `monitoring` starts
+  # both images with the repository's scrape file and provisioning (infra/monitoring/check-start.sh),
+  # so a pull request from here is tested before it merges
+  - package-ecosystem: "docker-compose"
+    directory: "/infra/monitoring"
+    schedule:
+      interval: monthly
+      time: "18:00"
+      timezone: Europe/London
+    open-pull-requests-limit: 5
+    groups:
+      monitoring-patch-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "patch"
+          - "minor"
+    labels:
+      - "chore"
+    commit-message:
+      prefix: "chore"
+
+  # the API image's base. It is pinned by digest, so a new digest for the same tag arrives here too
+  - package-ecosystem: "docker"
+    directory: "/backend"
+    schedule:
+      interval: monthly
+      time: "18:00"
+      timezone: Europe/London
+    open-pull-requests-limit: 5
+    groups:
+      backend-image-patch-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "patch"
+          - "minor"
+    ignore:
+      # the tag's minor is the Python minor (3.12 to 3.13) and requirements.lock is resolved for
+      # 3.12, so a minor move is a deliberate change made with a new lock, not a monthly bump
+      - dependency-name: "python"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+    labels:
+      - "chore"
+    commit-message:
+      prefix: "chore"
+
+  # the dashboard image's base, pinned by digest
+  - package-ecosystem: "docker"
+    directory: "/frontend"
+    schedule:
+      interval: monthly
+      time: "18:00"
+      timezone: Europe/London
+    open-pull-requests-limit: 5
+    groups:
+      frontend-image-patch-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "patch"
+          - "minor"
+    ignore:
+      # the image follows the Node LTS line that CI tests with (node-version "24" in ci.yml). A new
+      # major moves CI and the image together in one reviewed change
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+    labels:
+      - "chore"
+    commit-message:
+      prefix: "chore"
+
+  # the docs site's tools (requirements-docs.txt and requirements-docs-check.txt, both hashed).
+  # Dependabot rewrites the hashes with the version. No CI job installs the second file, which
+  # holds the browser check's tools: run `make docs-check` on a pull request that moves them
+  - package-ecosystem: "pip"
+    directory: "/"
+    # the pip ecosystem also reads the requirement files one folder below its directory. Those
+    # belong to the /backend and /discord entries above, which carry their own groups and ignores
+    # (the SQLAlchemy one above all). .github/scripts/check_repo_rules.py fails when two pip
+    # entries read one file
+    exclude-paths:
+      - "backend/**"
+      - "discord/**"
+    schedule:
+      interval: monthly
+      time: "18:00"
+      timezone: Europe/London
+    open-pull-requests-limit: 5
+    groups:
+      docs-patch-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "patch"
+          - "minor"
+    labels:
+      - "chore"
+    commit-message:
+      prefix: "chore"
+
+  # the tools that build the Python client for a release. release-build-requirements.txt is
+  # compiled from release-build-requirements.in with pip-compile, which Dependabot reruns
+  - package-ecosystem: "pip"
+    directory: "/infra/scripts"
+    schedule:
+      interval: monthly
+      time: "18:00"
+      timezone: Europe/London
+    open-pull-requests-limit: 5
+    groups:
+      release-build-patch-minor:
+        patterns:
+          - "*"
+        update-types:
+          - "patch"
+          - "minor"
+    labels:
+      - "chore"
+    commit-message:
+      prefix: "chore"
+
   # GitHub Actions workflow dependencies (pins action versions)
   - package-ecosystem: "github-actions"
     directory: "/"

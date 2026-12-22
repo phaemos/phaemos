@@ -533,7 +533,7 @@ def _mutate_nginx(tree, old, new):
         ("limit_conn api_per_addr 100;", ""),
         ("rate=30r/m", "rate=30000r/s"),
         ("proxy_set_header X-Real-IP $remote_addr;", ""),
-        ("location = /metrics {\n        return 404;\n    }", ""),
+        ("location ^~ /metrics {\n        return 404;\n    }", ""),
         ("client_max_body_size 3m;", "client_max_body_size 3000m;"),
         ("ssl_protocols TLSv1.2 TLSv1.3;", "ssl_protocols TLSv1 TLSv1.2 TLSv1.3;"),
         ("client_body_timeout 10s;", "client_body_timeout 86400s;"),

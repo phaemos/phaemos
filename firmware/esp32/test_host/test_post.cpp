@@ -174,7 +174,7 @@ static void testStatusAlternation() {
     CHECK(std::strcmp(a.text, "WARNING") == 0);
     CHECK(std::strncmp(c.text, "FAULT:", 6) == 0);
     CHECK(std::strstr(c.text, "TEMP") != nullptr);
-    // the text always fits the display row (17 characters after "STATUS: ")
+    // the text always fits the status row, which it has to itself (17 characters at most)
     CHECK(std::strlen(c.text) <= 17);
 
     // every combination of warning and fault inputs shows both across two readings

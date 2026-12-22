@@ -9,6 +9,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.routing import APIRoute
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import null, tuple_
@@ -20,10 +21,11 @@ from app.deps import Page
 from app.errors import ApiError, Code
 from app.limiter import limiter
 from app.models.device import Device
+from app.models.device_health import DeviceHealth
 from app.models.telemetry import Telemetry
 from app.models.user import User
 from app.routes.auth import get_current_user
-from app.schemas.telemetry import TelemetryBucketResponse, TelemetryIngest, TelemetryResponse
+from app.schemas.telemetry import DROPPED_FIELDS, HEALTH_FIELDS, TelemetryBucketResponse, TelemetryIngest, TelemetryResponse
 from app.services.ml_service import score_reading
 from app.services.alert_service import evaluate_anomaly, evaluate_rules
 from app.services import csv_safe, detector_store, keyset, replay, device_keys, alert_service, alert_state, health_service, ingest_limit, liveness_service, ml_service, ws_manager
@@ -44,7 +46,84 @@ from app.services.telemetry_buckets import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter()
+
+# -- body limits on the routes that take a large body ----------------------------------------------------------------------
+# a front proxy limits bodies too, but the app must not rely on it: a chunked body has no Content-Length, so a check of the
+# header alone lets any size through. The limit is counted on the bytes actually received as they arrive. The request
+# is refused at the first chunk past it, so an oversized body is never held whole. The count sits on the stream the framework
+# reads, so a multipart upload still spools to disk as it always did and nothing is held twice. Nginx allows 64 kB on every
+# route but the batch (600000) and the firmware upload (3m). A reading is at most about 5.5 kB
+SINGLE_MAX_BODY_BYTES = 64 * 1024
+# a declared length longer than this many digits is not a length any route accepts
+_MAX_LENGTH_DIGITS = 18
+
+
+def body_limit(limit: int, message: str, code: str = Code.BODY_TOO_LARGE):
+    """Mark a route with the most bytes of body it reads. BodyLimitRoute enforces it, so the router must use that class."""
+
+    def mark(endpoint):
+        endpoint.max_body_bytes = limit
+        endpoint.max_body_message = message.format(limit=limit)
+        endpoint.max_body_code = code
+        return endpoint
+
+    return mark
+
+
+def declared_length_over(request: Request, limit: int) -> bool:
+    """Whether the Content-Length header alone already says the body is over the limit. It is never trusted to be the truth."""
+    length = request.headers.get("content-length")
+    if length is None:
+        return False
+    length = length.strip()
+    # isdigit() alone passes digits int() refuses (superscripts) and a very long run makes int() refuse too, so only ASCII
+    # digits are read and a run too long to be a real length counts as over
+    if not (length.isascii() and length.isdigit()):
+        return False
+    return len(length) > _MAX_LENGTH_DIGITS or int(length) > limit
+
+
+def counted_request(request: Request, limit: int, message: str, code: str) -> Request:
+    """The same request with its body counted as it is read. Past the limit or cut short by the client it is refused."""
+    received = 0
+    complete = False
+
+    async def receive():
+        nonlocal received, complete
+        message_in = await request.receive()
+        if complete:
+            # after the whole body a disconnect is only the client going away, which the response handles itself
+            return message_in
+        if message_in["type"] == "http.request":
+            received += len(message_in.get("body", b""))
+            if received > limit:
+                raise ApiError(413, code, message)
+            complete = not message_in.get("more_body", False)
+        elif message_in["type"] == "http.disconnect":
+            raise ApiError(400, Code.BAD_REQUEST, "The request body ended before it was complete.")
+        return message_in
+
+    return Request(request.scope, receive)
+
+
+class BodyLimitRoute(APIRoute):
+    def get_route_handler(self):
+        handler = super().get_route_handler()
+        limit = getattr(self.endpoint, "max_body_bytes", None)
+        if limit is None:
+            return handler
+        message, code = self.endpoint.max_body_message, self.endpoint.max_body_code
+
+        async def limited(request: Request) -> Response:
+            # a declared length over the limit is refused before a byte is read
+            if declared_length_over(request, limit):
+                raise ApiError(413, code, message)
+            return await handler(counted_request(request, limit, message, code))
+
+        return limited
+
+
+router = APIRouter(route_class=BodyLimitRoute)
 
 # the anomaly change detector keeps its state in the database, shared by every worker
 ml_service.set_state_store(detector_store.DbStateStore(ml_service.state_store()))
@@ -261,6 +340,7 @@ def _build_item(db: Session, device: Device, payload: TelemetryIngest, now: date
     device.link_state = "online"
 
     health = health_service.record_health(db, device, payload, now, server)
+    _keep_hub_flags(db, device, payload)
     health_service.track_server_faults(db, device, server, previous_server, now, health)
     notices: list[tuple[str, str]] = list(health.notify)
     # a node that posts but is never scored for ten minutes raises one monitoring alert. When a fault in this post
@@ -284,6 +364,32 @@ def _build_item(db: Session, device: Device, payload: TelemetryIngest, now: date
         # the rules read the reading and the score the model gave it, so a rule on anomaly_score can fire
         "rule_reading": {**reading, "anomaly_score": anomaly_score},
     }
+
+
+# the hub's own flags, kept on its health row beside diag and board_mismatch. Each says how the hub sees itself now and the hub
+# sends each one on every post while it applies (setup_excluded too, until the power-up that ends the exclusion), so a post that
+# leaves one out clears it. A field dropped as malformed says nothing and the last value stays
+_HUB_FLAGS = (("board_check", "board_check", None), ("reset_loop", "hub_reset_loop", False), ("plain_http", "plain_http", False))
+
+
+def _keep_hub_flags(db: Session, device: Device, payload: TelemetryIngest) -> None:
+    # a post with no usable health field leaves the row alone, as record_health does. The fields that only name what was
+    # dropped are not usable: a post whose health fields were all malformed says nothing about the hub
+    if not ((payload.model_fields_set & HEALTH_FIELDS) - DROPPED_FIELDS):
+        return
+    row = db.get(DeviceHealth, device.id)
+    if row is None:
+        return
+    dropped = payload.dropped_health or []
+    for field, column, cleared in _HUB_FLAGS:
+        if field in dropped:
+            continue
+        value = getattr(payload, field)
+        setattr(row, column, value if value is not None else cleared)
+    excluded = list(payload.setup_excluded or [])
+    # a list with some bad names keeps its good ones. A list with nothing good says nothing. Neither does a value that is not a list
+    if "setup_excluded" not in dropped or excluded:
+        row.setup_excluded = excluded
 
 
 def _store_reading(db: Session, device_id, payload: TelemetryIngest) -> dict:
@@ -353,6 +459,7 @@ def _retry_on_lock(db: Session, fn):
 
 
 @router.post("", response_model=TelemetryResponse, status_code=201)
+@body_limit(SINGLE_MAX_BODY_BYTES, "A reading body is at most {limit} bytes.")
 def ingest_telemetry(
     payload: TelemetryIngest,
     background_tasks: BackgroundTasks,
@@ -426,11 +533,6 @@ class BatchResponse(BaseModel):
     refused: int
 
 
-def _batch_size_guard(request: Request) -> None:
-    length = request.headers.get("content-length")
-    if length is not None and length.isdigit() and int(length) > BATCH_MAX_BODY_BYTES:
-        raise ApiError(413, Code.BODY_TOO_LARGE, f"A batch body is at most {BATCH_MAX_BODY_BYTES} bytes. Send fewer readings per batch.")
-
 
 def _store_batch(db: Session, device_id, readings: list[dict]) -> dict:
     """
@@ -490,7 +592,8 @@ def _store_batch(db: Session, device_id, readings: list[dict]) -> dict:
     return {"device": device, "results": results, "live": newest_live}
 
 
-@router.post("/batch", response_model=BatchResponse, dependencies=[Depends(_batch_size_guard)])
+@router.post("/batch", response_model=BatchResponse)
+@body_limit(BATCH_MAX_BODY_BYTES, "A batch body is at most {limit} bytes. Send fewer readings per batch.")
 def ingest_batch(
     body: BatchRequest,
     background_tasks: BackgroundTasks,

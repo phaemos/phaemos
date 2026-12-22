@@ -18,5 +18,5 @@ float readInputVoltage() {
     for (uint8_t i = 0; i < INPUT_VOLTAGE_SAMPLES; i++) {
         sum += analogReadMilliVolts(INPUT_VOLTAGE_PIN);
     }
-    return inputVoltsFromPinMilliVolts((float)sum / (float)INPUT_VOLTAGE_SAMPLES);
+    return inputVoltsFromMilliVoltSum(sum, INPUT_VOLTAGE_SAMPLES);
 }

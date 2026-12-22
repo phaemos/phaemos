@@ -3,8 +3,9 @@
 //! the API judges each post against the last pair it accepted for the key. The gateway is the one
 //! posting under its key, so the pair is the gateway's and not the node's: readings from several nodes
 //! share one stream and the nodes' own counters would clash. The pair is written into the reading as it
-//! enters the spool, so a resend after a crash carries the same pair and is answered as a duplicate and
-//! never refused as older.
+//! enters the spool, so a resend after a crash carries the same pair and is never stored twice: the API
+//! answers the last pair it accepted as a duplicate (200) and an older one as stale (409), which the
+//! gateway counts and drops.
 //!
 //! `boot` is a counter kept in a small file in the state folder. At each start it becomes the larger of
 //! the stored value plus one and the Unix time in seconds (capped at the API's limit), so it still
@@ -137,15 +138,14 @@ impl Stamper {
 #[cfg(test)]
 mod tests {
     use super::{Stamper, MAX_BOOT};
+    use crate::scratch::Scratch;
     use serde_json::Value;
-    use std::path::PathBuf;
 
-    fn temp(name: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("phaemos-edge-stamp-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir.join("boot")
+    /// the counter's path in a folder of the test's own, which goes when the value is dropped.
+    fn temp(name: &str) -> Scratch {
+        let path = Scratch::new("stamp", name, "boot");
+        std::fs::create_dir_all(path.dir()).unwrap();
+        path
     }
 
     fn pair(line: &str) -> (u64, u64) {
@@ -155,7 +155,8 @@ mod tests {
 
     #[test]
     fn pairs_rise_within_a_boot() {
-        let mut s = Stamper::open(temp("rise"), 1_800_000_000).unwrap();
+        let path = temp("rise");
+        let mut s = Stamper::open(&path, 1_800_000_000).unwrap();
         let a = pair(&s.stamp(r#"{"device_id":"x"}"#, 1_800_000_000).unwrap());
         let b = pair(&s.stamp(r#"{"device_id":"x"}"#, 1_800_000_000).unwrap());
         assert_eq!(a, (1_800_000_000, 0));
@@ -182,7 +183,8 @@ mod tests {
 
     #[test]
     fn boot_never_exceeds_the_apis_limit() {
-        let s = Stamper::open(temp("cap"), 9_999_999_999).unwrap();
+        let path = temp("cap");
+        let s = Stamper::open(&path, 9_999_999_999).unwrap();
         assert_eq!(s.boot(), MAX_BOOT);
         // and a counter already at the limit cannot go further
         let path = temp("cap2");
@@ -192,7 +194,8 @@ mod tests {
 
     #[test]
     fn the_pair_is_in_the_line_so_a_resend_is_the_same_post() {
-        let mut s = Stamper::open(temp("same"), 1_800_000_000).unwrap();
+        let path = temp("same");
+        let mut s = Stamper::open(&path, 1_800_000_000).unwrap();
         let line = s
             .stamp(r#"{"device_id":"x","temperature":1.5}"#, 1_800_000_000)
             .unwrap();
@@ -203,7 +206,8 @@ mod tests {
 
     #[test]
     fn a_pair_from_the_node_is_kept_under_other_names_and_replaced() {
-        let mut s = Stamper::open(temp("node"), 1_800_000_000).unwrap();
+        let path = temp("node");
+        let mut s = Stamper::open(&path, 1_800_000_000).unwrap();
         let line = s
             .stamp(r#"{"device_id":"x","boot":3,"seq":99}"#, 1_800_000_000)
             .unwrap();
@@ -216,14 +220,16 @@ mod tests {
 
     #[test]
     fn bad_lines_are_refused() {
-        let mut s = Stamper::open(temp("bad"), 1_800_000_000).unwrap();
+        let path = temp("bad");
+        let mut s = Stamper::open(&path, 1_800_000_000).unwrap();
         assert!(s.stamp("not json", 1).is_err());
         assert!(s.stamp("[1]", 1).is_err());
     }
 
     #[test]
     fn the_sequence_used_up_starts_a_new_boot() {
-        let mut s = Stamper::open(temp("seq"), 1_800_000_000).unwrap();
+        let path = temp("seq");
+        let mut s = Stamper::open(&path, 1_800_000_000).unwrap();
         s.seq = super::MAX_SEQ;
         let last = pair(&s.stamp(r#"{"device_id":"x"}"#, 1_800_000_000).unwrap());
         let next = pair(&s.stamp(r#"{"device_id":"x"}"#, 1_800_000_000).unwrap());
@@ -245,7 +251,8 @@ mod tests {
 
     #[test]
     fn observed_at_is_stamped_in_utc_and_a_nodes_own_is_kept() {
-        let mut s = Stamper::open(temp("observed"), 1_800_000_000).unwrap();
+        let path = temp("observed");
+        let mut s = Stamper::open(&path, 1_800_000_000).unwrap();
         let line = s.stamp(r#"{"device_id":"x"}"#, 1_795_345_245).unwrap();
         let v: Value = serde_json::from_str(&line).unwrap();
         assert_eq!(v["observed_at"], "2026-11-22T11:00:45Z");

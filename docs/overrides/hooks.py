@@ -34,8 +34,9 @@ DIAGRAMS = {
         (
             "System diagram",
             "Sensor nodes feed the FastAPI backend. The ESP32 hub merges the Black Pill (UART at 115200 baud) and the Arduino "
-            "Nano (serial CSV at 9600 baud) and posts every 5 seconds. The Pico 2W posts over Wi-Fi every 5 seconds. The "
-            "optional Rust edge gateway reads JSON lines over serial and forwards readings with retries. The Python SDK, the "
+            "Nano (CRC-checked lines at 9600 baud) and posts every 5 seconds. The Pico 2W posts over Wi-Fi every "
+            "5 seconds. The optional Rust edge gateway reads readings as JSON lines on standard input (for example from a "
+            "serial bridge) and forwards them with retries. The Python SDK, the "
             "simulator and the Go CLI also post. Inside the backend each reading passes from ingest to the model, to the alert "
             "rules and on to notifications and to the WebSocket broadcast. The reading and its score are saved in "
             "PostgreSQL and the backend checks Redis for status. The WebSocket feeds the Next.js dashboard.",
@@ -46,8 +47,8 @@ DIAGRAMS = {
             "sensor the post names in faults and asks the model to score the reading only when every feature the model needs "
             "is present. It saves the reading with its score, anomaly flag and the node's health fields, then checks the "
             "device's rules unless a maintenance window is open. A sustained spell of anomalous readings raises one alert and "
-            "opens a ticket. Notifications go out after the response is sent. The API broadcasts the reading over WebSocket, "
-            "and the dashboard polls for the latest reading every 5 seconds as a fallback.",
+            "opens a ticket. Notifications go out after the response is sent. The API broadcasts the reading over WebSocket. "
+            "The dashboard also polls for the latest reading every 5 seconds as a fallback.",
         ),
         (
             "Sign-in sequence",

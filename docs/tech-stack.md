@@ -4,13 +4,13 @@ Every language and tool PHAEMOS uses, by layer.
 
 | Layer | Technology |
 | --- | --- |
-| Dashboard | Next.js 15, React, TypeScript, Tailwind CSS |
-| Backend | FastAPI on Python 3.11 |
+| Dashboard | Next.js 16, React, TypeScript, Tailwind CSS |
+| Backend | FastAPI on Python 3.12 |
 | Database | PostgreSQL 19 |
 | Cache and pub/sub | Redis 7 |
 | Machine learning | scikit-learn (Isolation Forest), pandas, NumPy |
 | Auth | JWT (PyJWT), bcrypt, TOTP two-factor sign-in, Google and GitHub OAuth |
-| Firmware | C++ (Arduino), C (STM32 HAL with CMSIS-DSP), MicroPython |
+| Firmware | C++ (Arduino), C (STM32Cube HAL and our own radix-2 FFT, with the CMSIS-DSP path built out), MicroPython |
 | Edge gateway | Rust |
 | SDK and simulator | Python |
 | CLI and load testing | Go |

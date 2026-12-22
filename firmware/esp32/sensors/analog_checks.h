@@ -8,11 +8,12 @@
 #include "health.h"
 
 // microphone: judged on the mean of the samples and not on the swing, because a quiet room
-// gives a tiny swing from a working module too.
+// gives a tiny swing from a working module too. only a mean inside the band is ok, so a mean that
+// is not a number (both comparisons false) reads as no signal and never as a working module.
 inline HealthState micState(float meanCounts) {
-    if (meanCounts <= MIC_UNPLUGGED_MAX_COUNTS) return HS_UNPLUGGED;
-    if (meanCounts >= MIC_RAIL_MIN_COUNTS)      return HS_OUT_OF_RANGE;
-    return HS_OK;
+    if (meanCounts > MIC_UNPLUGGED_MAX_COUNTS && meanCounts < MIC_RAIL_MIN_COUNTS) return HS_OK;
+    if (meanCounts >= MIC_RAIL_MIN_COUNTS) return HS_OUT_OF_RANGE;
+    return HS_UNPLUGGED;
 }
 
 // the water alarm. without the series resistor any reading under WATER_THRESHOLD raises it,
@@ -77,6 +78,42 @@ inline GasJudgement gasJudge(int rawCounts, bool digitalLow) {
     return g;
 }
 
+// the MQ-2 level in telemetry: the 12-bit ADC reading (0-4095) on the 10-bit scale (0-1023) the
+// satellite nodes use. the same integer sum as the core's map(raw, 0, 4095, 0, 1023), which truncates.
+inline long mq2LevelFromCounts(int rawCounts) {
+    return (long)rawCounts * 1023L / 4095L;
+}
+
+// the MQ-2 heater reads as gas until it has warmed. true while it still warms up. the end is
+// latched in *done, so a millis() rollover after about 49 days cannot mute the alarm again.
+inline bool mq2WarmupStep(bool* done, uint32_t nowMs) {
+    if (!*done && nowMs >= MQ2_WARMUP_MS) *done = true;
+    return !*done;
+}
+
+// one MQ-2 pass: the level for telemetry and the judgement. while the heater warms up nothing
+// alarms and no fault or disagreement is named.
+struct Mq2Pass {
+    float level;
+    bool  alert;
+    bool  fault;
+    bool  disagree;
+};
+
+inline Mq2Pass mq2Pass(int rawCounts, bool digitalLow, bool warmingUp) {
+    Mq2Pass p;
+    p.level = (float)mq2LevelFromCounts(rawCounts);
+    if (warmingUp) {
+        p.alert = p.fault = p.disagree = false;
+        return p;
+    }
+    GasJudgement g = gasJudge(rawCounts, digitalLow);
+    p.alert    = g.alarm;
+    p.fault    = g.fault;
+    p.disagree = g.disagree;
+    return p;
+}
+
 // the LDR has no fault band. a bright LDR already reads full scale, so a short to 3.3 V
 // cannot be told from bright light. zero is darkness.
 
@@ -87,6 +124,15 @@ inline float inputVoltsFromPinMilliVolts(float pinMv) {
     return pinMv * factor / 1000.0f;
 }
 
+// the 12 V input from the sum of n calibrated pin reads in millivolts: their mean through the
+// divider. n is at least one in the firmware (INPUT_VOLTAGE_SAMPLES). zero reads give 0 V.
+inline float inputVoltsFromMilliVoltSum(uint32_t sumMv, uint8_t n) {
+    if (n == 0) return 0.0f;
+    return inputVoltsFromPinMilliVolts((float)sumMv / (float)n);
+}
+
+// the supply is ok only inside the band. written that way round, a reading that is not a number
+// (both comparisons false) is out of range and never a healthy supply.
 inline HealthState supplyState(float volts) {
-    return (volts < SUPPLY_MIN_V || volts > SUPPLY_MAX_V) ? HS_OUT_OF_RANGE : HS_OK;
+    return (volts >= SUPPLY_MIN_V && volts <= SUPPLY_MAX_V) ? HS_OK : HS_OUT_OF_RANGE;
 }

@@ -34,10 +34,22 @@ jobs:
       contents: read
       security-events: write
 
+    # build-mode none reads the source without building it. Go has no such mode, so its build is
+    # found and run by the Autobuild step below. Rust reads edge/ through cargo metadata and needs
+    # no build. C and C++ for the firmware are not analysed: CodeQL would need a traced PlatformIO
+    # build for each board, which nobody has proved on a runner yet
     strategy:
       fail-fast: false
       matrix:
-        language: [python, javascript]
+        include:
+          - language: python
+            build-mode: none
+          - language: javascript
+            build-mode: none
+          - language: go
+            build-mode: autobuild
+          - language: rust
+            build-mode: none
 
     steps:
       - name: Checkout repository
@@ -49,9 +61,18 @@ jobs:
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
 
+      # the Go autobuilder runs `make` first when the folder it starts in holds a Makefile. At the
+      # repository root that is `make dev`, which starts the development stack and never ends. So
+      # it starts in client/go, the only Go module, which has no build script. Keep this step: with
+      # build-mode autobuild and no finished Autobuild step, the analysis step runs the autobuilder
+      # itself at the repository root. .github/scripts/check_repo_rules.py checks both
       - name: Autobuild
+        if: matrix.build-mode == 'autobuild'
         uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          working-directory: client/go
 
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

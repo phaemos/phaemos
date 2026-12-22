@@ -56,8 +56,8 @@ int readMoisture();
 // isWaterDetected - Return true when the soil is wet.
 // use threshold 500 as the water-detected cutoff because the FC-28
 // datasheet suggests ~500 ADC counts as the air/water boundary with a 5V
-// supply and 10-bit ADC.  Adjust this constant for your specific sensor and
-// supply voltage.
+// supply and 10-bit ADC.  Adjust NANO_WATER_THRESHOLD in nano_logic.h for
+// your sensor and supply, since the host test checks that and not this file.
 bool isWaterDetected(int moisture);
 
 // readSupplyMv - Return the supply voltage in millivolts, measured against the internal band gap.

@@ -398,7 +398,7 @@ static void provisionPoll() {
         carryLen = Serial.readBytes(carry, avail > (int)sizeof carry ? sizeof carry : (size_t)avail);
         if (carryLen == 0) return;
     }
-    char reply[128];
+    char reply[PROV_REPLY_BYTES];
     ProvResult r = PR_OK;
     bool hasReply = false;
     size_t used = provConsoleFeed(&g_console, &g_prov, ALLOW_PLAIN_HTTP != 0, carry, carryLen, millis(),
@@ -719,7 +719,8 @@ void loop() {
     }
 
     // ── Bench counters on the serial monitor once a minute ───────────────────
-    // the backend schema may not keep diag yet and the loop task's stack mark is printed nowhere else
+    // also on the serial monitor, so a bench session can read them before the hub is provisioned
+    // or while its posts fail
     if (now - lastDiagLog >= 60000UL) {
         lastDiagLog = now;
         Serial.printf("diag: post ok %u failed %u replaced %u too_big %u stack post %u loop %u heap min %u block %u\n",

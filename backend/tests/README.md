@@ -55,5 +55,23 @@ pytest test suite. Uses a real PostgreSQL test DB (not mocks).
 | test_retention.py | Closed tickets, resolved alerts and audit entries deleted past their periods with an injected clock, open tickets and unresolved alerts kept, the ticket and alert key respected, periods as settings, each result audited |
 | test_health_access.py | The machine access rule on `link_state`, `health`, the summary's `link_states` and the monitoring alerts: admin, viewer, owning technician, other technician, unowned machine and an unknown role |
 | test_devices.py | list_devices role filter (admin/viewer/technician), auth guard, owner_id in response |
+| test_sec_ingest_body.py | Ingest body limits counted on the bytes received: chunked bodies over the limit stopped early, a lying or over-limit Content-Length, exactly at the limit and one byte over, both limits equal to Nginx's |
+| test_sec_firmware_upload.py | Firmware upload: 413 just over 2 MB and for a chunked body far over, names not ending .bin (the right-to-left trick included), stored names cleaned of paths and hidden characters, long names, bad versions |
+| test_sec_metrics.py | /metrics answered on loopback and named networks only and refused for any request that came through a proxy, whatever its peer |
+| test_sec_settings.py | The JWT algorithm allowlist, unsafe provider redirect addresses outside development, METRICS_ALLOWED_NETWORKS parsing and every setting listed in both env examples |
+| test_sec_hub_contract.py | Every field the hub's telemetry_body.cpp sends is declared by TelemetryIngest. board_check, reset_loop, plain_http and setup_excluded are cleaned, kept and cleared |
+| test_sec_nul_guard.py | The NUL check counts what it reads: a body past its limit is refused with 413 once it passes the limit, whether its Content-Length is small, padded with zeros or missing (chunked). A chunked body with a NUL is refused, exactly at the limit passes, a client that leaves mid-body never has half a body handed on, the content type is judged by its main type and a Content-Length that is not plain digits never raises |
+| test_oauth_flows.py | Google, GitHub and Microsoft sign-in end to end with faked providers: PKCE S256, state checks, provider answers that are not JSON or lack a field, no provider error text echoed, 501 for a provider that is not set up |
+| test_status_contract.py | The public /status keyword contract: operational only when the database and Redis answer, degraded (and never the word) with either down |
+| test_launch_email.py | Sender and reply-to of the contact message, invitation and alert email and the off switch for each. Resend is mocked |
+| test_launch_sms.py | Critical alerts text a confirmed number through the real Brevo sender (mocked transport), lower severities and unconfirmed numbers do not, the daily cap and Brevo errors |
+| test_check_services.py | python -m app.scripts.check_services: every service on and off, --require, the test sends and no secret printed |
+| test_webhooks.py | Webhook routes end to end, secret rotation and signatures and the refusal of private addresses |
+| test_ticket_routes.py | Ticket create, filters, paging, updates, assignment, audit rows and Idempotency-Key |
+| test_demo_and_maintenance.py | The demo routes with a stand-in scheduler and the maintenance window check |
+| test_thin_services.py | alert_state, csv_safe, stuck_sensors, telemetry_buckets, two_step_secrets, webhook_secrets and the create_admin and encrypt_two_step_secrets scripts |
+| test_ml_scripts.py | backend/ml scripts on simulated and synthetic data: preprocess, evaluate and train end to end. Runs in backend-ml-test |
+| test_simulator_ingest.py | The client simulator's readings for every node and fault through the single and batch ingest routes, with a check that the copy matches the simulator |
+| test_first_install_schema.py | A database built as a first install builds it (create_all, then every migration): every file applies and create_admin writes its audit row |
 
 Run: `make test` from the repository root. It creates a `phaemos_test` database next to the development one. To run `pytest` directly, point `DATABASE_URL` at a database whose name ends in `_test`: the suite drops its tables at the end and refuses any other name.

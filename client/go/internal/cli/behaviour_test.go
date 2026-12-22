@@ -317,7 +317,10 @@ func TestAuthLoginAtATerminalUsesTheNoEchoPrompt(t *testing.T) {
 	f := newFake(t)
 	e := newEnv(t, f)
 	delete(e.vars, "PHAEMOS_TOKEN")
+	// RealIO marks a terminal both InTTY and InConsole (a terminal is a character device), so the fake does
+	// too. The hidden prompt must win over the console refusal
 	e.inTTY = true
+	e.inConsole = true
 	var prompt string
 	e.secret = func(p string) (string, error) { prompt = p; return tokRead, nil }
 	e.stdin = "SHOULD NOT BE READ\n"

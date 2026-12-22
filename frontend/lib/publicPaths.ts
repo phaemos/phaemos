@@ -191,13 +191,16 @@ export function safeNextPath(value: string | null | undefined): string | null {
   if (!value || value.length > 512) return null;
   // one slash and then a letter or digit: nothing that could read as another host ("//", "/\") and no control characters
   if (!/^\/[A-Za-z0-9._~%!$&'()*+,;=:@/?#-]*$/.test(value) || value.startsWith('//') || value.includes('\\')) return null;
+  // the path as written: an empty segment or a dot segment ("." or "..", also spelt with %2e) is refused before parsing, because
+  // parsing resolves dot segments and the path checked below would then differ from the value handed back
+  const written = value.split(/[?#]/, 1)[0];
+  if (written.includes('//') || written.split('/').some((seg) => /^(?:\.|%2e){1,2}$/i.test(seg))) return null;
   let path: string;
   try {
     path = new URL(value, 'https://placeholder.invalid').pathname;
   } catch {
     return null;
   }
-  if (path.includes('//') || path.split('/').some((seg) => seg === '..' || seg === '.')) return null;
   if (['/login', '/accept-invite', '/reset-password'].some((p) => path === p || path.startsWith(`${p}/`))) return null;
   return isAppPath(path) ? value : null;
 }

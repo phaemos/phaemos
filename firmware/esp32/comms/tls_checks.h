@@ -21,6 +21,14 @@ struct CertTime {
     int year, mon, day, hour, min, sec;
 };
 
+// a CertTime from mbedTLS's mbedtls_x509_time, field by field and by name, so a change in that
+// struct's layout cannot swap a month and a day. a template keeps mbedTLS out of this header.
+template <typename X509Time>
+CertTime certTimeFrom(const X509Time& t) {
+    CertTime c = { t.year, t.mon, t.day, t.hour, t.min, t.sec };
+    return c;
+}
+
 // seconds since 1970 for a calendar time. false when a field is out of range or the date does not
 // exist (month 13, 30 February, hour 24 and so on). the range is 1970 to 9999.
 bool certTimeToEpoch(const CertTime& t, int64_t* epoch);

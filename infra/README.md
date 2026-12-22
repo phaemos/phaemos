@@ -11,7 +11,7 @@ The PHAEMOS runtime stack: Docker Compose for development and for the production
 | `docker-compose.prod.yml` | The production stack for one small droplet: database, Redis and backend only. Images pinned by digest, every container with all capabilities dropped, a read-only root, process, memory and CPU limits, a Redis password and a limited database login for the API |
 | `nginx/api.phaemos.com.conf` | The complete Nginx site for the API: TLS, HSTS, request and body limits, slow-client timers and the refusal of unknown host names. Certbot only issues the certificate |
 | `logrotate/phaemos-nginx` | The log rotation rule that keeps the Nginx logs for 14 days, installed to `/etc/logrotate.d/nginx` |
-| `scripts/` | `harden.sh`, `install.sh`, `deploy.sh`, `backup.sh`, `restore.sh`, `db-role.sh` and `check-nginx.sh` for the droplet and `lib.sh` which they share |
+| `scripts/` | `harden.sh`, `install.sh`, `deploy.sh`, `backup.sh`, `restore.sh`, `db-role.sh` and `check-nginx.sh` for the droplet and `lib.sh` which they share. `rehearse-deploy.sh` runs a first deploy on a computer with Docker and bash 4 before any account exists. `check-dns.sh` and `post-launch-check.sh` check the live DNS records and services and change nothing. The tests that need no stack: `test-install-key.sh` (the check on Docker's apt key), `test-deploy-release.sh` (what `deploy.sh` hands the stack), `test-rehearse-deploy.sh` (what the rehearsal removes and reports), `test-check-dns.sh` and `test-post-launch-check.sh`. The rehearsal itself is a real deploy and is run by hand |
 | `sql/roles/` | The SQL that makes the API's limited database login and the check of it |
 | `monitoring/` | Prometheus scrape config and Grafana provisioning, started as an overlay |
 | `sql/queries/` | Reporting queries: anomaly report, device summary, telemetry export |
@@ -56,7 +56,7 @@ The development stack reads its signing key from `infra/.env.dev`, which `make d
 
 ### Refreshing the pinned images
 
-The production file pins `postgres:19` and `redis:7-alpine` by tag and digest. To move to a newer build of the same tag: `docker pull postgres:19`, then `docker image inspect postgres:19 --format '{{index .RepoDigests 0}}'` and put the printed `postgres@sha256:...` digest after the tag in `docker-compose.prod.yml`. Do the same for Redis. Run the stack on a copy first, then deploy from a signed tag. `docker buildx imagetools inspect postgres:15` prints the current digest without pulling.
+The production file pins `postgres:19` and `redis:7-alpine` by tag and digest. To move to a newer build of the same tag: `docker pull postgres:19`, then `docker image inspect postgres:19 --format '{{index .RepoDigests 0}}'` and put the printed `postgres@sha256:...` digest after the tag in `docker-compose.prod.yml`. Do the same for Redis. Run the stack on a copy first, then deploy from a signed tag. `docker buildx imagetools inspect postgres:19` prints the current digest without pulling.
 
 ## Licence
 

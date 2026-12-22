@@ -1103,6 +1103,17 @@
       },
       "DeviceHealthResponse": {
         "properties": {
+          "board_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Check"
+          },
           "board_mismatch": {
             "default": false,
             "title": "Board Mismatch",
@@ -1162,6 +1173,11 @@
             ],
             "title": "Heap Free"
           },
+          "hub_reset_loop": {
+            "default": false,
+            "title": "Hub Reset Loop",
+            "type": "boolean"
+          },
           "last_gap_at": {
             "anyOf": [
               {
@@ -1200,6 +1216,11 @@
             "default": 0,
             "title": "Lost Posts",
             "type": "integer"
+          },
+          "plain_http": {
+            "default": false,
+            "title": "Plain Http",
+            "type": "boolean"
           },
           "reported_at": {
             "anyOf": [
@@ -1255,6 +1276,14 @@
             "default": {},
             "title": "Server Faults",
             "type": "object"
+          },
+          "setup_excluded": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Setup Excluded",
+            "type": "array"
           },
           "uptime_s": {
             "anyOf": [
@@ -3635,6 +3664,17 @@
       },
       "TelemetryIngest": {
         "properties": {
+          "board_check": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Check"
+          },
           "board_mismatch": {
             "anyOf": [
               {
@@ -4021,6 +4061,17 @@
             ],
             "title": "Observed At"
           },
+          "plain_http": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plain Http"
+          },
           "power_mw": {
             "anyOf": [
               {
@@ -4042,6 +4093,17 @@
               }
             ],
             "title": "Pressure"
+          },
+          "reset_loop": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reset Loop"
           },
           "reset_reason": {
             "anyOf": [
@@ -4075,6 +4137,20 @@
               }
             ],
             "title": "Seq"
+          },
+          "setup_excluded": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Setup Excluded"
           },
           "shaft_angle": {
             "anyOf": [

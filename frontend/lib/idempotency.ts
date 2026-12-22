@@ -22,3 +22,24 @@ export function idempotent(key: string): { headers: Record<string, string> } {
 export function validKey(key: string): boolean {
   return /^[\x21-\x7e]{8,128}$/.test(key);
 }
+
+// the key a create form sends, held for hooks/useIdempotencyKey.ts. `keyFor` is given a text that stands for what is being made (never
+// the password): the same text keeps the same key across retries and a new text starts a new key, because the API answers a repeat
+// with a different body 422 `idempotency_key_reused`. `renew` is called when the form opens and after a create worked.
+export interface KeyHolder {
+  keyFor: (what: string) => string;
+  renew: () => void;
+}
+
+export function createKeyHolder(make: () => string = newIdempotencyKey): KeyHolder {
+  let current: { key: string; what: string } | null = null;
+  return {
+    keyFor(what) {
+      if (!current || current.what !== what) current = { key: make(), what };
+      return current.key;
+    },
+    renew() {
+      current = null;
+    },
+  };
+}

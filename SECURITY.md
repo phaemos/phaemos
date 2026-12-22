@@ -2,12 +2,16 @@
 
 ## Supported Versions
 
-Only the latest commit on `main` is actively maintained.
+We release PHAEMOS as versioned tags (`vX.Y.Z`, listed in [CHANGELOG.md](CHANGELOG.md) and on the [releases page](https://github.com/phaemos/phaemos/releases)). Tags from `v2.7.0` on are signed and the release workflow refuses an unsigned one ([docs/releases.md](docs/releases.md)). The API server deploys only a signed release tag ([docs/deployment.md](docs/deployment.md), Section 6). The dashboard and the website are hosted on Vercel and deploy from every push to `main`, so for them the latest commit on `main` is what runs. The documentation site will deploy the same way once it is published.
+
+We fix security problems in the latest release and on `main`. A fix lands on `main`, which the hosted sites deploy. It reaches the API, the Python client, `phaemosctl` and the edge gateway in the next release. We do not patch older releases, so upgrade to the latest one to get a fix.
 
 | Version | Supported |
 | ------- | --------- |
-| Latest on `main` | Yes |
-| Older commits | No |
+| Latest release (the API, the Python client, `phaemosctl` and the edge gateway) | Yes |
+| Latest commit on `main` (the dashboard and the website, which deploy from it) | Yes |
+| Older releases | No |
+| Other commits | No, though a report against one is welcome |
 
 ## Reporting a Vulnerability
 

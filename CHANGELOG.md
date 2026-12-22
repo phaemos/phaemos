@@ -9,15 +9,108 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
-Moves one frontend package past a published advisory and repairs a diagram in the architecture guide.
+Tightens the API's request limits and sign-in, keeps the edge gateway and both clients safe from a bad network or a bad reply and adds deploy, launch and repository checks. Also moves one frontend package past a published advisory and repairs a diagram in the architecture guide.
 
 ### Security
 
+- Pillow leaves the API. The two-step QR code is drawn by qrcode's own PNG writer, so GHSA-rr9w-vmjp-9cg9 in Pillow 13.0.0 (no fixed release yet) has nothing to reach and the dependency audit passes.
 - `semver` under `sharp` in the dashboard moved to 7.8.6, past GHSA-rfgr-cjwv-66j6 (a slow regular expression when parsing version ranges). The dashboard never parses a range from user input.
+- The three other copies of `semver` in the dashboard's build tooling moved to 7.8.6 and 6.3.2, past the same advisory. None of them ships.
+- The ingest routes and the firmware upload count the bytes they actually receive and stop at the first piece past the limit, so a chunked body or one with a wrong `Content-Length` is never read whole. A batch is held to 600,000 bytes as before. A single reading now has its own limit of 64 kB, the same as Nginx allows.
+- A firmware upload's file name is cut to its last part, cleaned of control and formatting characters and held to 100 characters before it is stored or logged.
+- The API refuses `/metrics` itself unless the caller is on loopback or in the new `METRICS_ALLOWED_NETWORKS`. A request that came through a proxy is refused whatever its address. The check sits on the route, so no other spelling of the path reaches the metrics.
+- The API refuses any path that holds a control character once decoded, so an encoded newline can no longer reach a route or add a line to the request log.
+- `ALGORITHM` accepts only `HS256` and the `RATE_LIMIT_*` settings must be a count per second, minute, hour or day. The API will not start with anything else.
+- Google, GitHub and Microsoft sign-in use PKCE (S256). A provider's own error text is no longer copied into our reply.
+- Outside development the API will not start while a configured sign-in provider has a redirect address that is not https or points at the machine itself, whatever way the address is spelt. A client id of spaces counts as unset.
+- The dashboard's API client reads every request address as a path under the API's own address, so no request address can take the access token to another host.
+- The Python client escapes every id it puts in a path, so a slash, a question mark or an id of only dots is sent inside one path segment. `phaemosctl` now does the same for the telemetry routes and for an id of only dots. Both clients refuse an empty id.
+- `phaemosctl readings export` writes its file with mode 0600 on Unix. `phaemosctl` reads its config file through one handle and checks that handle, so on Unix a file swapped between the check and the read is refused.
+- `phaemosctl` hides a typed token through the terminal's own settings on Linux, macOS, FreeBSD, NetBSD and DragonFly BSD and runs no other program to do it. The settings come back after Ctrl+C, `Ctrl+\`, a hang-up or a termination signal too. Every other system (Windows and OpenBSD among them) has no hidden prompt and refuses to read a token typed at a console or terminal, where it would show. That covers a Git Bash window too. Pipe the token instead.
+- `install.sh` installs Docker's apt key only after checking its fingerprint against the one Docker published and stops with nothing installed on a mismatch. It installs gpg's own export of the checked key, never the downloaded file, so a key block that gpg skips cannot reach apt's keyring.
+- The API image's base moves to the 19 December 2026 build of `python:3.12-slim`, which carries Debian's fixes for OpenSSL, glibc, zlib, zstd and shadow. The dashboard image's `node:24-alpine` base and the monitoring images are pinned by digest.
+- Grafana in the monitoring stack moves from 10.4.2, which no longer gets fixes, to 13.4.0 with its content security policy on.
+- Dependabot now watches both Dockerfiles, the monitoring Compose file, the docs tools and the release build tools.
+- CI checks the deployment files on every change to them: both Compose files and the monitoring overlay must parse, the Nginx site must pass `nginx -t` and both Dockerfiles must pass hadolint. It also starts both monitoring images with the repository's scrape file and provisioning.
+- CI checks repository rules no other tool reads, such as image digests, the container user, hashed installs, the jobs `CI passed` needs and the links in `SECURITY.md`. CI installs the docs tools with `--require-hashes`, as `make docs-check` already did.
+- CodeQL also analyses the Rust edge gateway and the Go client, which it builds from the client's own folder.
+- The Discord worker's dependency audit reads its whole dependency tree. It has no runtime packages, so the audit checked nothing before.
+- The component publishing workflow runs only in this repository, never in a fork.
+
+### Added
+
+- `python -m app.scripts.check_services` says which outside services (Turnstile, Resend, Brevo, the three sign-in providers, the database and Redis) are configured without printing a secret and can send one test email or text.
+- `infra/scripts/rehearse-deploy.sh` runs a first deploy of the production stack on any computer with Docker, puts the repository's Nginx site in front with a self-signed certificate and checks it over TLS, then removes everything. `--static` checks only the compose file and `nginx -t`.
+- `infra/scripts/check-dns.sh` checks the public DNS records against the expected values and prints one line per record. `--docs-cname` takes the documentation project's own Vercel target. A lookup that gets no answer or a `SERVFAIL` fails its line.
+- `infra/scripts/post-launch-check.sh` runs the read-only post-launch checks against the live services.
+- A Vercel build checks its launch variables before it starts and lists each problem on its own line. Any Vercel build stops while the API address is missing. It also stops while that address is not https unless `ALLOW_INSECURE_API_URL=1`. A production build also stops without the Turnstile site key. A missing analytics id is only a note, as is a site and dashboard that share one address.
+- `vercel.json` builds the documentation site for docs.phaemos.com with a hashed install and a strict build.
+- `make docs-check` and the CI docs job fail when the built site's search index cannot find a known word or a numbered step is folded into a paragraph.
+- The dashboard has two more test layers: component tests in jsdom with Vitest and Testing Library (`npm run test:components`) and Playwright browser tests against a production build (`npm run test:e2e`). They cover the contact form with Turnstile, analytics behind consent, the provider sign-in hand-back and automated accessibility checks (axe rules for WCAG 2.2 AA). `frontend/e2e/README.md` says how to run them.
+- Tests for the dashboard's session and its token refresh, the API client's renew and retry, the proxy's routing, policies and matcher, the content loaders and the data hooks.
+- Host tests for the hub's strip current cap, buzzer patterns, relay rules, display text, MQ-2 level and warm-up, microphone window, 12 V input, serial poll and certificate time copy, plus tests for the provisioning script.
+- Host tests for the Nano node: the link checksum and framing checked against the hub's own parser, the BME280 compensation against the Bosch worked example and the data sheet's own code across its whole range, the water threshold, the ping parser and the uptime counter across the millis() wrap.
+- Host test for the Black Pill's MPU6050 driver: the address, register width, register, length and timeout of every bus call, the byte order and a failed read leaving the readings alone. Pico tests for the settings fallback, the Wi-Fi join and the board adapter's clock, reset cause, files, sleep, sensor and display handling.
+- The firmware README has a table of what host tests, emulation and only a board can prove for each node.
+- End-to-end tests of the built edge gateway: a server failing part way through a batch or before it stores anything, a kill with a batch in flight, readings sent twice counted, a refused untrusted certificate, a proxy page in place of a batch answer, a counter that is behind and an input that cannot be read.
+
+### Changed
+
+- The backend lock moves Starlette to 1.11.2, with patch and minor updates to idna, narwhals, opentelemetry-api, prometheus-client, PyYAML, urllib3 and uvloop.
+- The monitoring overlay gives Prometheus a fixed address on a scrape network and sets `METRICS_ALLOWED_NETWORKS` to it.
+- Prometheus in the monitoring stack moves from 2.52.0 to 3.17.0 and keeps its data. Grafana 13.4.0 upgrades its volume on first start and cannot go back to an older release on it.
+- `SECURITY.md` says what we support: the latest release for the API and the packages and the latest commit on `main` for the dashboard and the website, which deploy from it.
+- `CODEOWNERS` adds the maintainers team beside the existing owner and drops a path that does not exist.
+- The production API's container health check calls `/livez` in place of `/`.
+- `deploy.sh` passes the deployed tag's version to the API as `RELEASE_VERSION`, so `/` and `/status` report the running release in place of `unreleased`. `restore.sh` passes the version of the tag that is checked out in the same way.
+- The hub's SHOW reply lists the address last, so the network name, the id and whether the password and the key are set always show and only a long address is cut short.
+- `--max-line-bytes` in the edge gateway now has an upper bound of 65,280 (also the new default). The edge key file must be at most 4 KiB (4,096 bytes) and anything at its path that is not a regular file is refused before it is opened.
+- The client READMEs say that both clients use a proxy from `HTTPS_PROXY` and `HTTP_PROXY` while the gateway does not. They also say that a CSV export is streamed to its file with no size cap.
+- The Discord worker README says how far the report and ticket limits reach and the worker builds its local bundle with the real compatibility date.
 
 ### Fixed
 
 - The "Ingesting a reading" sequence diagram in `docs/architecture.md` renders again. A semicolon inside a message ended the statement early, so the page showed a parse error in place of the diagram.
+- The API keeps the hub's `board_check`, `reset_loop`, `plain_http` and `setup_excluded` fields with the rest of the device's health (migration 042). Before this they were dropped on arrival.
+- A provider answer that is not JSON or lacks a field gives a clean error in place of a server error. So does a sign-in whose provider name or address is too long for the account.
+- Alert emails now carry reply-to support@phaemos.com, as the account emails do.
+- `/status` publishes the release version only when it is a plain release tag that does not hold the word "operational", so a degraded answer can never carry the keyword an uptime monitor looks for.
+- `backend/ml/train.py` works again. It trains with the API's own code from a telemetry export or simulated machines and writes a signed model file. It reads sensor faults from a real export, measures the posting interval correctly for times written in whole seconds and writes over the served model file only when asked, never for a simulated model.
+- `backend/ml/evaluate.py` scores each reading with its machine's own model when the CSV names the machine, counts unscored readings instead of crashing on them and no longer leaves the model path changed after a run.
+- The sign-in page refuses a return address with a `.` or `..` segment in it, so the page it checks is the page it opens.
+- An empty or malformed `X-Total-Count` header no longer reads as a total of 0. A list read in pages keeps the total it had and other lists show none.
+- The account button at the foot of the dashboard sidebar is named by the words it shows (the person's name and role) with "Account menu for" in front for screen readers. Before, its name left out the role, so speech input could not reach it by what it says (WCAG 2.5.3).
+- The Manage, Hide, New secret and Cancel invitation buttons in Admin now start their accessible name with the words they show, so speech input can reach them (WCAG 2.5.3).
+- Customise and Back in the cookie banner keep keyboard focus in the banner. Before, focus fell back to the top of the page. Escape on a reopened banner also leaves the Customise view, so the next opening starts from the three choices.
+- A provider sign-in that does not finish no longer leaves a stored return page behind for the next one in that tab.
+- The fleet summary on the overview keeps its machine bar inside a description, so the summary list stays a valid term and description list for screen readers once machines exist.
+- The hub's microphone reading can no longer report a negative swing and an unplugged microphone when the loop is held up for a whole 20 ms window.
+- Every row of the hub's display fits the 21 characters the screen holds. The acceleration row is labelled X, Y and Z and no longer wraps. The status row drops its "STATUS:" prefix, so a status with two fault codes shows both. A reading too wide for its field shows dashes and not a cut-short number.
+- The hub refuses a provisioning address longer than the 159 characters it stores. Before, a longer one could overwrite the stored device id.
+- The hub's supply and microphone checks treat a reading that is not a number as a fault.
+- The hub provisioning script checks each value against the hub's own lengths and characters before it opens the serial port and never prints a value it refuses. It sends nothing secret until a port answers SHOW the way a hub does. It waits out the hub's one-second gap after a refusal, so a second refusal is no longer dropped. It reports a store that fails.
+- The Nano no longer runs the pressure formula on a raw temperature far outside the sensor's range, which overflowed 32 bits. The line was already refused as out of range, so no wrong reading was sent.
+- The edge gateway no longer counts a 2xx reply as delivered unless the body is the API's own answer (a stored reading's `id` and `device_id` or a duplicate), so a proxy or captive portal answering 200 can no longer empty the spool. An unreadable 2xx batch answer is retried one reading at a time straight away, with no wait after it.
+- The edge gateway keeps running when a reading cannot be written to the spool, counts the readings lost and ends with exit code 1. A write that failed part way is cut off so the next reading starts on its own line.
+- A spool rewrite that fails after a reading was written no longer counts that reading as lost: the edge gateway logs it, backs off and tries the rewrite again later. A spool fault never shortens a longer wait already in force.
+- The edge gateway backs off when its rejected file or cursor cannot be written instead of asking the API about the same reading every second.
+- Damaged lines in the edge spool are set aside in `<spool>.damaged` (at most 4 MiB a start) and never forwarded. A damaged header no longer holds back the readings after it.
+- Readings the edge gateway sends again after a damaged spool header or a damaged cursor file are marked in the spool header, so their 409 answers are never taken for a counter that is behind, across restarts too.
+- Readings the edge gateway sends again after a crash (at most 149) are no longer taken for a counter that is behind, so a restart no longer stops forwarding for five minutes or ends with exit code 6.
+- A run of 409 answers is counted across forwarding passes and the wait after each stop doubles (5 minutes up to an hour) until a reading is delivered, so an edge gateway whose counter is behind drops at most 150 readings as stale per stop instead of its whole backlog within minutes.
+- An input error in the edge gateway is logged and ends the run with exit code 1 instead of passing for the end of input. An interrupted read no longer loses the part of the line already read.
+- Edge batches stay under 500,000 bytes of body as well as 100 readings, so large readings no longer get a 413 on every pass.
+- The edge gateway's `--help` and README now give the exit codes as the gateway returns them.
+- The Python client raises `BadReply` (a `ValueError`) for a 2xx reply that is not JSON or has the wrong shape. The simulator then ends with one line and exit code 1 (as `phaemosctl` does) instead of a traceback. The package now also exports `ReplyTooLarge`, which carries the reply's `status`.
+- The simulator gives a reply over 1 MiB the exit code `phaemosctl` gives it: 1 for a 2xx reply and the status's own code for an error reply. It used to exit 8 for both.
+- The simulator refuses a negative or non-finite `--interval` before it sends anything.
+- The Python client tells a TLS failure apart by its type rather than by its text, so a network error that merely mentions "ssl" is retried again.
+- The simulator keeps every value inside the range the API accepts: the shaft angle wraps round 0 to 360 and a quantity that cannot be negative stops at zero. A seeded run prints the same readings as before except where a value used to fall outside that range.
+- `make dev` applies the database migrations once the API has created its tables and before the dashboard starts. If it cannot, it stops with a message saying what to run. It gives up after two minutes and names the logs to read.
+- The production Redis user may run the rate limiter's Lua scripts again (`EVALSHA` and `SCRIPT LOAD` only), so routes with their own rate limit no longer answer 500 when two requests overlap.
+- The production database health check runs `pg_isready` in place of its shell, so a check killed at its timeout can no longer make PostgreSQL restart its server processes.
+- The deployment guide's DNS table now lists `www` and says when `dashboard` is needed. Several steps that no longer matched the scripts were corrected.
+- `migrate.sh` and the API reference describe the first install and the root route as they now are.
 
 ## [2.8.0] - 2026-12-14
 

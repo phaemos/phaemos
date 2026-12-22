@@ -26,10 +26,10 @@
 #     that have not run the file yet), the operator confirms that with --rehash FILE, which
 #     records the new hash without running the file.
 #
-# a database that already has the application's tables but no record (a developer's database
-# from before this script existed): every file runs once, as every deploy used to do and is
-# recorded. That is the only database that can be in this state, because nothing is deployed
-# with the old script. 020 was changed so that this first run cannot close a rule alert.
+# a database that already has the application's tables but no record: every first install
+# (deploy.sh runs the schema job before the migrations) and a developer's database from before
+# this script existed. Every file runs once and is recorded, as every deploy used to do. 020
+# was changed so that this first run cannot close a rule alert.
 set -euo pipefail
 
 # shellcheck source=lib.sh
@@ -101,7 +101,7 @@ fi
 count_recorded="$(psql_owner -tA -c "SELECT count(*) FROM public.schema_migrations" | tr -d '[:space:]')"
 has_schema="$(psql_owner -tA -c "SELECT to_regclass('public.devices') IS NOT NULL" | tr -d '[:space:]')"
 if [ "${count_recorded}" = "0" ] && [ "${has_schema}" = "t" ]; then
-    echo "NOTE: this database has tables and no record of applied migrations. Every file runs once now and is recorded."
+    echo "NOTE: this database has tables and no record of applied migrations (a first install or an old database). Every file runs once now and is recorded."
 fi
 
 shopt -s nullglob

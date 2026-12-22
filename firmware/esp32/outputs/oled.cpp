@@ -6,6 +6,7 @@
 
 #include "../config.h"
 #include "oled.h"
+#include "oled_rows.h"
 
 // allocate the display object at file scope so it persists across calls and
 // does not eat stack space inside each function.
@@ -62,54 +63,14 @@ void displaySplash(const char* title, const char* subtitle) {
     delay(2000);
 }
 
-// formatValue writes a number with the given decimals or dashes when it is
-// absent, so a lost sensor never shows as "nan" or a made-up figure.
-static void formatValue(char* out, size_t size, float v, uint8_t decimals) {
-    if (isnan(v)) {
-        snprintf(out, size, "--");
-    } else {
-        snprintf(out, size, "%.*f", decimals, v);
-    }
-}
-
 void displayTelemetry(BME280Reading bme, MPU6050Reading mpu, INA219Reading ina,
                       uint16_t dist, bool gas, bool water, const char* status) {
     // build the five text rows first so the screen is only redrawn when the
-    // content changes. a full frame takes about 90 ms at 100 kHz.
-    char t[10], h[10], p[10], ax[10], ay[10], az[10], v[10], i[10];
-    formatValue(t, sizeof t, bme.temperature, 1);
-    formatValue(h, sizeof h, bme.humidity, 0);
-    formatValue(p, sizeof p, bme.pressure, 0);
-    formatValue(ax, sizeof ax, mpu.accel_x, 1);
-    formatValue(ay, sizeof ay, mpu.accel_y, 1);
-    formatValue(az, sizeof az, mpu.accel_z, 1);
-    formatValue(v, sizeof v, ina.bus_voltage, 2);
-    formatValue(i, sizeof i, ina.current_ma, 0);
-
-    char rows[5][26] = {{0}};
-    // row 1 - environmental data from BME280, kept short so T/H/P fit on 128 px.
-    snprintf(rows[0], sizeof rows[0], "T:%s H:%s P:%s", t, h, p);
-    // row 2 - vibration axes from MPU6050, one decimal place to fit the width.
-    snprintf(rows[1], sizeof rows[1], "Vx:%s Vy:%s Vz:%s", ax, ay, az);
-    // row 3 - power rail health from INA219, voltage and current as a pair.
-    snprintf(rows[2], sizeof rows[2], "V:%sV I:%smA", v, i);
-    // row 4 - distance and alert flags, abbreviated to fit within 128 px.
-    if (dist > 0) {
-        snprintf(rows[3], sizeof rows[3], "D:%umm%s%s", (unsigned)dist, gas ? " GAS!" : "", water ? " H2O!" : "");
-    } else {
-        snprintf(rows[3], sizeof rows[3], "D:--%s%s", gas ? " GAS!" : "", water ? " H2O!" : "");
-    }
-    // row 5 - overall status in words so the state never depends on colour.
-    snprintf(rows[4], sizeof rows[4], "STATUS: %s", status);
-
-    // compare the rows as strings. the bytes after each terminator are not part of the text.
-    static char last[5][26] = {{0}};
-    static bool drawn = false;
-    bool same = drawn;
-    for (uint8_t r = 0; same && r < 5; r++) same = strcmp(last[r], rows[r]) == 0;
-    if (same) return;
-    for (uint8_t r = 0; r < 5; r++) strcpy(last[r], rows[r]);
-    drawn = true;
+    // content changes. the rows and the comparison are in oled_rows.cpp.
+    char rows[OLED_ROWS][OLED_ROW_BYTES];
+    oledBuildRows(rows, bme, mpu, ina, dist, gas, water, status);
+    static OledRowCache cache = {};
+    if (!oledRowsChanged(&cache, rows)) return;
 
     display.clearDisplay();
     display.setTextSize(1);

@@ -1,7 +1,9 @@
 # the base image is pinned by digest as well as tag, so a changed or poisoned tag cannot reach
-# the build. To refresh it: docker buildx imagetools inspect python:3.12-slim prints the current
-# digest. Put it here, build and release it as a signed tag (docs/deployment.md, Section 6)
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b
+# the build. The pin also freezes the base's Debian packages, so their security fixes arrive only
+# with a new digest: Dependabot proposes one monthly. To refresh it by hand:
+# docker buildx imagetools inspect python:3.12-slim prints the current digest. Put it here, build
+# and release it as a signed tag (docs/deployment.md, Section 6)
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 
 # the webhook address check relies on the ipaddress module's is_global tables as fixed in
 # Python 3.12.4 (6to4 and several reserved ranges were wrong before). The 3.12-slim tag follows
@@ -32,9 +34,18 @@ RUN useradd --system --uid 10001 --user-group --no-create-home phaemos \
 
 COPY --chown=phaemos:phaemos . .
 
+# hadolint's DL3066 asks for a numeric id in case the name does not resolve. It resolves: the user is made
+# above in this image with the fixed uid 10001, which the prod compose file's tmpfs mounts also use.
+# hadolint ignore=DL3066
 USER phaemos
 
 EXPOSE 8000
+
+# no HEALTHCHECK on purpose (an image scanner reports that as a low finding, DS-0026 in trivy). The
+# production Compose file gives the API its own check and deploy.sh waits on it. A check written
+# here would also be inherited by the one-shot schema job and the test containers, which run this
+# image without listening on port 8000 and could never pass it. Anyone who runs the image another
+# way, such as the copy published to ghcr.io/phaemos/phaemos-backend, adds a check of their own.
 
 # uvicorn flags, each checked against the pinned uvicorn's own option list:
 #   --no-access-log             stops the request line of ordinary requests. It does NOT stop the

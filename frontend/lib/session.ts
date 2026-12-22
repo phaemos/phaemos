@@ -2,10 +2,10 @@
 // token stays in an httpOnly cookie that only the API can read. Everything that starts, renews or ends a session is here,
 // so there is one way each of them happens.
 
-import { serverNow } from './serverClock';
-import { canLeaveFor } from './leave';
-import { SPLIT } from './links';
-import { LEGACY_TOKEN_COOKIE, SIGNED_IN_COOKIE, SIGNED_IN_MAX_AGE } from './signedIn';
+import { serverNow } from './serverClock.ts';
+import { canLeaveFor } from './leave.ts';
+import { SPLIT } from './links.ts';
+import { LEGACY_TOKEN_COOKIE, SIGNED_IN_COOKIE, SIGNED_IN_MAX_AGE } from './signedIn.ts';
 
 const API = `${process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000'}/api/v1/auth`;
 const CHANNEL = 'phaemos-session';

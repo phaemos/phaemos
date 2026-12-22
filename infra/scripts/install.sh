@@ -3,7 +3,74 @@
 # Nginx, Certbot and age. Run it as root, from the same first session that ran harden.sh with
 # DEPLOY_SUDO=full (the default sudo rule for the deploy user does not allow it). It is safe
 # to run again: apt skips what is installed and the repository files are rewritten identically.
+#
+#   bash infra/scripts/install.sh --verify-key FILE   checks a key file against the fingerprint and
+#                                                     changes nothing (no root needed)
 set -euo pipefail
+
+# the primary key fingerprint of "Docker Release (CE deb) <docker@docker.com>", the key that signs
+# download.docker.com/linux/ubuntu. If Docker ever rotates it, compare the new value with a
+# source other than the download before changing this line.
+DOCKER_KEY_FINGERPRINT="9DC858229FC7DD38854AE2D88D81803C0EBFCD88"
+
+# lists the primary keys gpg finds in a file, without importing it, in a throwaway home so no
+# keyring changes. Prints the colon listing or fails for a file gpg cannot read
+list_keys() {
+    local gpg_home rc=0
+    gpg_home="$(mktemp -d)"
+    GNUPGHOME="${gpg_home}" gpg --batch --show-keys --with-colons "$1" 2> /dev/null || rc=$?
+    rm -rf "${gpg_home}"
+    return "${rc}"
+}
+
+# succeeds only for a listing that holds exactly one primary key whose fingerprint is the one above
+check_listing() {
+    local listing="$1" what="$2" primaries fingerprint
+    primaries="$(grep -c '^pub:' <<< "${listing}" || true)"
+    if [ "${primaries}" != "1" ]; then
+        echo "REFUSED: ${what} holds ${primaries} primary keys, wanted exactly 1. Nothing was installed." >&2
+        return 1
+    fi
+    # the fpr line straight after the pub line is the primary key's. Later ones are subkeys
+    fingerprint="$(awk -F: '/^pub:/ { want = 1; next } want && /^fpr:/ { print $10; exit }' <<< "${listing}")"
+    if [ "${fingerprint}" != "${DOCKER_KEY_FINGERPRINT}" ]; then
+        echo "REFUSED: Docker's key has fingerprint ${fingerprint:-none}, expected ${DOCKER_KEY_FINGERPRINT}. Nothing was installed." >&2
+        return 1
+    fi
+}
+
+# checks a downloaded key file and, given a second path, writes there the key as gpg itself read
+# it. apt parses the keyring with its own looser reader, so a block that gpg skips (and so never
+# checks) could still be trusted by apt if the download went into the keyring as it is. Only
+# gpg's own export of the checked key is installed and that export is checked again
+verify_docker_key() {
+    local file="$1" out="${2:-}" listing gpg_home rc=0
+    command -v gpg > /dev/null || { echo "gpg is needed to check Docker's key (apt-get install gnupg)" >&2; return 1; }
+    if ! listing="$(list_keys "${file}")"; then
+        echo "REFUSED: ${file} is not a readable OpenPGP key. Nothing was installed." >&2
+        return 1
+    fi
+    check_listing "${listing}" "the Docker key file" || return 1
+    if [ -n "${out}" ]; then
+        # import-export parses the file as an import would and writes the result out, with no keyring
+        gpg_home="$(mktemp -d)"
+        GNUPGHOME="${gpg_home}" gpg --batch --quiet --no-keyring --import-options import-export \
+            --armor --import "${file}" > "${out}" 2> /dev/null || rc=$?
+        rm -rf "${gpg_home}"
+        if [ "${rc}" -ne 0 ] || ! listing="$(list_keys "${out}")"; then
+            echo "REFUSED: gpg could not export the checked key. Nothing was installed." >&2
+            return 1
+        fi
+        check_listing "${listing}" "gpg's export of the key" || return 1
+    fi
+    echo "Docker's key matches the published fingerprint ${DOCKER_KEY_FINGERPRINT}"
+}
+
+if [ "${1:-}" = "--verify-key" ]; then
+    [ -n "${2:-}" ] || { echo "usage: bash install.sh --verify-key FILE" >&2; exit 2; }
+    verify_docker_key "$2"
+    exit
+fi
 
 DEPLOY_USER="${DEPLOY_USER:-${SUDO_USER:-deploy}}"
 # run through `sudo bash` from a root shell, SUDO_USER is root and root must never be the one
@@ -27,8 +94,22 @@ echo "== prerequisites"
 
 echo "== Docker apt repository"
 install -m 0755 -d /etc/apt/keyrings
-curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
-chmod a+r /etc/apt/keyrings/docker.asc
+# the key decides which packages apt trusts as Docker's. Root installs them, so a key that
+# was swapped in transit or on a mirror must never reach the keyring. It is downloaded to a
+# temporary folder and accepted only when it holds exactly one primary key with the
+# fingerprint Docker has published for its Linux repositories. What reaches the keyring is
+# gpg's own export of that key, never the download. Anything else stops the script with
+# nothing installed. DOCKER_KEY_FILE names a local copy instead, which is how
+# test-install-key.sh runs this path.
+key_dir="$(mktemp -d)"
+trap 'rm -rf "${key_dir}"' EXIT
+if [ -n "${DOCKER_KEY_FILE:-}" ]; then
+    cp "${DOCKER_KEY_FILE}" "${key_dir}/docker.asc"
+else
+    curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o "${key_dir}/docker.asc"
+fi
+verify_docker_key "${key_dir}/docker.asc" "${key_dir}/checked.asc"
+install -m 0644 "${key_dir}/checked.asc" /etc/apt/keyrings/docker.asc
 # shellcheck disable=SC1091
 . /etc/os-release
 echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu ${VERSION_CODENAME} stable" \
@@ -88,5 +169,5 @@ age --version
 echo
 echo "done. Log out and back in so the docker group applies to ${DEPLOY_USER}."
 if [ -f /var/run/reboot-required ]; then
-    echo "a kernel update is waiting: run sudo reboot, then deploy.sh again if the stack does not come back on its own."
+    echo "a kernel update is waiting: run sudo systemctl reboot, then deploy.sh again if the stack does not come back on its own."
 fi

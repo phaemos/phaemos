@@ -984,6 +984,219 @@ static void testRateWindowAdvancesWhileDead() {
     CHECK(good == 0 && bad == 0);
 }
 
+// the cases below pin the exact limits of the rules above. each one fails on a copy of
+// link_protocol.cpp with that one limit moved by one or that one guard taken out.
+
+static void testOverlongCountsEveryFullBuffer() {
+    // a line that never ends is reported once when it overflows and then once for every
+    // LINK_LINE_MAX - 1 further bytes, so the failure count keeps pace with the noise
+    LineBuf b;
+    lineReset(&b);
+    int overlong = 0;
+    for (int i = 0; i < LINK_LINE_MAX - 1; i++) {
+        if (lineFeed(&b, 'A') == LE_OVERLONG) overlong++;
+    }
+    CHECK(overlong == 0);
+    CHECK(lineFeed(&b, 'A') == LE_OVERLONG);                  // byte 160 overflows
+    for (int i = 0; i < LINK_LINE_MAX - 2; i++) {
+        if (lineFeed(&b, 'A') == LE_OVERLONG) overlong++;
+    }
+    CHECK(overlong == 0);
+    CHECK(lineFeed(&b, 'A') == LE_OVERLONG);                  // 159 bytes later, the next one
+    // the line end after an overflow is swallowed and the next line is whole again
+    CHECK(lineFeed(&b, '\n') == LE_NONE);
+    CHECK(lineFeed(&b, 'B') == LE_NONE && lineFeed(&b, '\n') == LE_LINE);
+}
+
+static void testRateBucketsKeepTheirCadence() {
+    // buckets start on whole multiples of LINK_RATE_BUCKET_MS from lcInit, whenever lines
+    // arrive. a failure at 7 s sits in the 5-10 s bucket and leaves the window at 65 s, not 67 s
+    RateWindow w;
+    rwInit(&w, 0);
+    rwAdd(&w, 7000, 0, 5);
+    uint32_t good = 0, bad = 0;
+    rwTotals(&w, 64999, &good, &bad);
+    CHECK(bad == 5);
+    rwTotals(&w, 65000, &good, &bad);
+    CHECK(bad == 0);
+    // a bucket's count stops at 65535 and never wraps to a small number
+    RateWindow s;
+    rwInit(&s, 0);
+    rwAdd(&s, 100, 65535, 65535);
+    rwAdd(&s, 200, 1, 1);
+    rwTotals(&s, 300, &good, &bad);
+    CHECK(good == 65535 && bad == 65535);
+}
+
+static void testLossyLimits() {
+    // lossy needs at least minLines expected. exactly minLines is enough
+    RateWindow w;
+    rwInit(&w, 0);
+    rwAdd(&w, 100, 6, 2);                                     // 8 lines, a quarter lost
+    CHECK(rwLossy(&w, 200, 8));
+    CHECK(!rwLossy(&w, 200, 9));
+    // more than a fifth lost is lossy, exactly a fifth is not
+    RateWindow f;
+    rwInit(&f, 0);
+    rwAdd(&f, 100, 8, 2);                                     // 10 lines, exactly a fifth
+    CHECK(!rwLossy(&f, 200, 8));
+    rwAdd(&f, 150, 0, 1);                                     // 11 lines, 3 lost
+    CHECK(rwLossy(&f, 200, 8));
+}
+
+// one checksummed Nano line at SEQ seq and UP up, then a second at seq2 and up2. returns the link.
+static LinkCore twoLines(unsigned seq, unsigned up, unsigned seq2, unsigned up2) {
+    LinkCore c;
+    lcInit(&c, LINK_NANO, 0);
+    feed(c, withCrc(nanoBody(0, seq, up)), 1000);
+    feed(c, withCrc(nanoBody(0, seq2, up2)), 3000);
+    return c;
+}
+
+static void testRestartLimits() {
+    // SEQ going back alone is not a restart: UP has to go back too or both have to be small
+    LinkCore a = twoLines(500, 1000, 400, 1000);              // UP the same: a gap
+    CHECK(a.stats.restarts == 0 && a.stats.gaps == 1);
+    LinkCore b = twoLines(500, 1000, 400, 999);               // UP one less: a restart
+    CHECK(b.stats.restarts == 1 && b.stats.gaps == 0);
+    // a small SEQ with a large UP that went forward is a gap and not a restart
+    LinkCore c = twoLines(500, 1000, 5, 1010);
+    CHECK(c.stats.restarts == 0 && c.stats.gaps == 1);
+    // SEQ and UP both small, at their limits: a restart even though UP went forward
+    LinkCore d = twoLines(15, 20, LINK_RESTART_SEQ_MAX, LINK_RESTART_UP_MAX);
+    CHECK(d.stats.restarts == 1 && d.stats.gaps == 0);
+    // one past either limit: a gap
+    LinkCore e = twoLines(15, 20, LINK_RESTART_SEQ_MAX + 1, LINK_RESTART_UP_MAX);
+    CHECK(e.stats.restarts == 0 && e.stats.gaps == 1);
+    LinkCore f = twoLines(15, 20, LINK_RESTART_SEQ_MAX, LINK_RESTART_UP_MAX + 1);
+    CHECK(f.stats.restarts == 0 && f.stats.gaps == 1);
+    // SEQ the same as before (a repeat) is going back and not forward
+    LinkCore g = twoLines(5, 10, 5, 12);
+    CHECK(g.stats.restarts == 1 && g.stats.gaps == 0);
+}
+
+static void testGapCountsTheLostLines() {
+    uint32_t good = 0, bad = 0;
+    // five lines missing count five against the link's quality
+    LinkCore a = twoLines(10, 20, 16, 32);
+    CHECK(a.stats.gaps == 1);
+    rwTotals(&a.rate, 3000, &good, &bad);
+    CHECK(good == 2 && bad == 5);
+    // exactly 1000 still counts in full
+    LinkCore b = twoLines(10, 20, 1011, 2100);
+    rwTotals(&b.rate, 3000, &good, &bad);
+    CHECK(bad == 1000);
+    // a jump of more than 1000 is not believable as lost lines and counts once
+    LinkCore c = twoLines(10, 20, 3000, 6000);
+    rwTotals(&c.rate, 3000, &good, &bad);
+    CHECK(c.stats.gaps == 1 && bad == 1);
+}
+
+static void testMissedPingsStopAt255() {
+    LinkCore c;
+    lcInit(&c, LINK_NANO, 0);
+    char out[16];
+    c.missed = 254;
+    CHECK(lcPingDue(&c, 30000, out, sizeof out));            // the first ping: nothing outstanding yet
+    CHECK(c.missed == 254);
+    CHECK(lcPingDue(&c, 60000, out, sizeof out));
+    CHECK(c.missed == 255);
+    CHECK(lcPingDue(&c, 90000, out, sizeof out));
+    CHECK(c.missed == 255);                                   // never wraps back to zero
+    CHECK(lcPingsUnanswered(&c, 90000 + LINK_PONG_WINDOW_MS) == 255);
+}
+
+static void testGoodLineAfterDeadLinkClearsMissedPings() {
+    // pings missed while the link was dead do not count once it is back, even when the good
+    // line arrives before anything asks for the state
+    LinkCore c;
+    lcInit(&c, LINK_NANO, 0);
+    c.latched = HS_SILENT;
+    c.missed = 4;
+    CHECK(feed(c, withCrc(nanoBody(0, 1, 2)), 1000) == OUT_GOOD);
+    CHECK(c.missed == 0 && c.latched == HS_OK);
+    // on a link that was alive the count is kept
+    LinkCore d;
+    lcInit(&d, LINK_NANO, 0);
+    d.missed = 2;
+    CHECK(feed(d, withCrc(nanoBody(0, 1, 2)), 1000) == OUT_GOOD);
+    CHECK(d.missed == 2);
+}
+
+static void testLegacyNumberLength() {
+    // an old-format number is at most 16 characters, sign and point included
+    LinkCore a;
+    lcInit(&a, LINK_NANO, 0);
+    CHECK(feed(a, "TEMP:28.5000000000000,HUM:55.2,PRES:1013.2,LIGHT:340,MOIST:210,WATER:0\r\n", 100) == OUT_GOOD);
+    LinkCore b;
+    lcInit(&b, LINK_NANO, 0);
+    CHECK(feed(b, "TEMP:28.50000000000000,HUM:55.2,PRES:1013.2,LIGHT:340,MOIST:210,WATER:0\r\n", 100) == OUT_REJECTED);
+    CHECK(b.stats.format == 1 && b.stats.good == 0);
+}
+
+static void testFourValuesUnderOneKey() {
+    // a key carries at most three values. a fourth is a format error and is never stored
+    LinkCore c;
+    lcInit(&c, LINK_STM32, 0);
+    CHECK(feed(c, withCrc("VIB:0.02,-0.01,1.01,9.9,MAG:1.01,FFT_PEAK:12.5Hz,RMS:0.012,0.010,0.031,PK:0.094,"
+                          "ST:0,SEQ:7,UP:9,MT:0,RF:0,BR:0"), 100) == OUT_REJECTED);
+    CHECK(c.stats.format == 1 && c.stats.good == 0);
+}
+
+static void testGarbageWindowIsInclusive() {
+    // three failures still count for garbage when the oldest is exactly LINK_SILENT_MS old
+    LinkCore c;
+    lcInit(&c, LINK_NANO, 0);
+    feed(c, withCrc("TEMP:1"), 1000);
+    feed(c, withCrc("TEMP:1"), 1100);
+    feed(c, withCrc("TEMP:1"), 1200);
+    lcFeedByte(&c, 'x', 1000 + LINK_SILENT_MS);
+    CHECK(lcState(&c, 1000 + LINK_SILENT_MS) == HS_GARBAGE);
+    // one millisecond later the oldest has left the window
+    LinkCore d;
+    lcInit(&d, LINK_NANO, 0);
+    feed(d, withCrc("TEMP:1"), 1000);
+    feed(d, withCrc("TEMP:1"), 1100);
+    feed(d, withCrc("TEMP:1"), 1200);
+    lcFeedByte(&d, 'x', 1001 + LINK_SILENT_MS);
+    CHECK(lcState(&d, 1001 + LINK_SILENT_MS) == HS_SILENT);
+}
+
+static void testGarbageNeedsBytesInsideTheWindow() {
+    // garbage also needs bytes still arriving. three failed lines whose last byte is one millisecond
+    // short of LINK_SILENT_MS old are garbage. at exactly LINK_SILENT_MS the bytes have stopped and the
+    // link is silent, although the three failures still count
+    LinkCore c;
+    lcInit(&c, LINK_NANO, 0);
+    for (int k = 0; k < 3; k++) feed(c, withCrc("TEMP:1"), 1000);
+    CHECK(c.failCount == 3);
+    CHECK(lcState(&c, 1000 + LINK_SILENT_MS - 1) == HS_GARBAGE);
+    LinkCore d;
+    lcInit(&d, LINK_NANO, 0);
+    for (int k = 0; k < 3; k++) feed(d, withCrc("TEMP:1"), 1000);
+    CHECK(lcState(&d, 1000 + LINK_SILENT_MS) == HS_SILENT);
+    CHECK(d.failCount == 3);
+}
+
+static void testHistoryHoldsTenLines() {
+    // the part history keeps exactly the last ten lines. a status bit on lines 1, 5 and 10 is three
+    // in ten: intermittent. line 11 pushes line 1 out and two are left
+    LinkCore c;
+    lcInit(&c, LINK_NANO, 0);
+    unsigned seq = 0;
+    uint32_t t = 1000;
+    for (int line = 1; line <= 10; line++, t += 2000) {
+        unsigned st = (line == 1 || line == 5 || line == 10) ? NANO_BME_MISSING : 0;
+        feed(c, withCrc(nanoBody(st, seq++, t / 1000)), t);
+    }
+    CHECK(c.partHist[0] == 0x221);                          // lines 1, 5 and 10 at bits 9, 5 and 0
+    CHECK(c.stStable == 0);                                 // never two in a row, so no debounced fault
+    CHECK(lcHealth(&c, t).partA == HS_INTERMITTENT);
+    feed(c, withCrc(nanoBody(0, seq++, t / 1000)), t);
+    CHECK(c.partHist[0] == 0x042);
+    CHECK(lcHealth(&c, t).partA == HS_OK);
+}
+
 int main() {
     testCrc();
     testNanoGoodLine();
@@ -1021,6 +1234,18 @@ int main() {
     testRestartAfterSeqZero();
     testFailureRingForgets();
     testGarbageNeedsRecentFailures();
+    testOverlongCountsEveryFullBuffer();
+    testRateBucketsKeepTheirCadence();
+    testLossyLimits();
+    testRestartLimits();
+    testGapCountsTheLostLines();
+    testMissedPingsStopAt255();
+    testGoodLineAfterDeadLinkClearsMissedPings();
+    testLegacyNumberLength();
+    testFourValuesUnderOneKey();
+    testGarbageWindowIsInclusive();
+    testGarbageNeedsBytesInsideTheWindow();
+    testHistoryHoldsTenLines();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

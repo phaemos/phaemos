@@ -2,9 +2,35 @@
 
 # start the full local stack (db, redis, backend in Docker; frontend with hot reload);
 # dependencies are installed on the first run so a fresh clone starts without extra steps.
+# the API creates its tables as it starts and the SQL migrations add what no model defines (the
+# audit log among them), the same order deploy.sh uses. So the API is asked from inside its own
+# container until it answers (it answers only once the tables exist), then migrate.sh applies
+# every file it has not recorded yet: a later run applies only new files. If the API does not
+# answer within two minutes (a deadline on the clock, not a count of tries, because each try
+# takes a while) or a migration fails, the target stops before the dashboard with a message
+# saying the migrations were not applied and what to run. The message names the db log too: an
+# old database that will not start shows only as a connection error in the API's. Starting the
+# dashboard anyway would bury that under its own log and leave a database that drops every
+# audit entry. The
+# containers stay up so their logs can be read. The database container is the one Compose
+# started for this project, unless MIGRATE_DEV_CONTAINER names another.
 dev: infra/.env.dev
 	export PATH="/Applications/Docker.app/Contents/Resources/bin:$$PATH" && \
 	docker compose up db redis backend -d && \
+	echo "waiting for the API to create its tables" && \
+	deadline=$$(( $$(date +%s) + 120 )) && until docker compose exec -T backend python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=2)" > /dev/null 2>&1; do \
+		if [ "$$(date +%s)" -ge "$$deadline" ]; then \
+			echo "make dev stopped: the API did not answer within two minutes, so the migrations were NOT applied." >&2; \
+			echo "Read 'docker compose logs db backend' (a database that will not start: see 'Move a development database to PostgreSQL 19' in docs/development.md)." >&2; \
+			echo "Then run 'make migrate' once the API answers (or 'make dev' again)." >&2; \
+			exit 1; \
+		fi; \
+		sleep 1; \
+	done && \
+	{ MIGRATE_DEV_CONTAINER="$${MIGRATE_DEV_CONTAINER:-$$(docker compose ps -q db)}" bash infra/scripts/migrate.sh dev \
+		|| { echo "make dev stopped: a migration failed, so the migrations were NOT all applied (see the error above)." >&2; \
+			echo "Fix the cause, then run 'make migrate' (or 'make dev' again): it applies only what is not recorded yet." >&2; \
+			exit 1; }; } && \
 	cd frontend && { [ -d node_modules ] || npm ci; } && npm run dev
 
 # the development signing key. It is made once from the system's random source into an ignored
@@ -50,11 +76,11 @@ build:
 
 # serve the MkDocs documentation site locally with hot reload
 docs:
-	pip install -r requirements-docs.txt -q && mkdocs serve
+	pip install --require-hashes -r requirements-docs.txt -q && mkdocs serve
 
-# build the MkDocs site into site/ (output is gitignored; Vercel runs this at deploy time)
+# build the MkDocs site into site/ (output is gitignored; vercel.json runs the same build on Vercel, strictly)
 docs-build:
-	pip install -r requirements-docs.txt -q && mkdocs build
+	pip install --require-hashes -r requirements-docs.txt -q && mkdocs build
 
 # build the docs strictly into a scratch folder and check the built site in a browser (contrast, targets, focus, reflow, requests).
 # run `make openapi` first: two pages link to the files it writes. Needs a Chromium that Playwright can find (see docs/README.md).
@@ -82,19 +108,19 @@ sim-blackpill:
 	$(MAKE) -C firmware/stm32_blackpill/sim run
 
 # build every firmware environment (the hub's two, the Nano's four and the Black Pill's one) and
-# run every host test under firmware/esp32/test_host and firmware/stm32_blackpill/test_host. each
-# test is built and run with the command in its own file header, so a header that rots is caught
-# here. it stops at the first failure. the hub's tests need ArduinoJson, which the first hub
-# build downloads, so the builds run first. needs PlatformIO and a C and C++ compiler. nothing
-# here runs on a board: see firmware/README.md. the two emulations stay separate (sim-nano and
-# sim-blackpill).
+# run every host test under firmware/esp32/test_host, firmware/stm32_blackpill/test_host and
+# firmware/arduino_nano/test_host. each test is built and run with the command in its own file
+# header, so a header that rots is caught here. it stops at the first failure. the hub's tests
+# need ArduinoJson, which the first hub build downloads, so the builds run first. needs
+# PlatformIO and a C and C++ compiler. nothing here runs on a board: see firmware/README.md. the
+# two emulations stay separate (sim-nano and sim-blackpill).
 firmware-check:
 	set -e; \
 	pio run -d firmware/esp32 -e esp32dev -e esp32dev_revb; \
 	pio run -d firmware/arduino_nano/nano_node -e nanoatmega328 -e nanoatmega328new -e nanoatmega328new_wdt -e nanoatmega328new_cal; \
 	pio run -d firmware/stm32_blackpill; \
 	TMPDIR=$${TMPDIR:-/tmp}; export TMPDIR; \
-	for dir in firmware/esp32/test_host firmware/stm32_blackpill/test_host; do \
+	for dir in firmware/esp32/test_host firmware/stm32_blackpill/test_host firmware/arduino_nano/test_host; do \
 		for f in $$dir/*.c $$dir/*.cpp; do \
 			[ -f "$$f" ] || continue; \
 			grep -E '^[ /*]*(cc|c\+\+) .* -o "\$$\{TMPDIR' "$$f" | sed -E 's/^[ \/*]+//' | while IFS= read -r cmd; do \
@@ -111,8 +137,11 @@ ml-eval: infra/.env.dev
 	export PATH="/Applications/Docker.app/Contents/Resources/bin:$$PATH" && \
 	docker compose run --rm -T backend python -m app.scripts.evaluate_model
 
-# lint the workflows and check that every action is pinned to a full commit. The same two checks run in the CI job `workflows`.
-# needs actionlint and shellcheck on the PATH
+# lint the workflows, check that every action is pinned to a full commit, check the repository rules and run the tests
+# of those checks. The same four checks run in the CI job `workflows`.
+# needs actionlint and shellcheck on the PATH and a python3 with PyYAML
 workflows-check:
 	actionlint
 	bash infra/scripts/check-action-pins.sh
+	python3 .github/scripts/check_repo_rules.py
+	python3 -m unittest discover -s .github/scripts -p "test_*.py"

@@ -7,6 +7,7 @@ Usage:
 
 import argparse
 import json
+import math
 import os
 import random
 import sys
@@ -21,10 +22,12 @@ from . import __version__
 from .api import (
     DEFAULT_RETRY_AFTER,
     EXIT_CONFLICT,
+    EXIT_FAILURE,
     EXIT_UNAVAILABLE,
     MAX_429_WAITS,
     MAX_RETRY_AFTER,
     ApiError,
+    BadReply,
     PhaemosClient,
     ReplayRefused,
     ReplyTooLarge,
@@ -34,7 +37,7 @@ from .api import (
     is_duplicate,
     is_local_host,
 )
-from .nodes import FAULTS, HEALTHY, NODES
+from .nodes import FAULTS, HEALTHY, NODES, bounded
 
 
 def readings(
@@ -53,12 +56,24 @@ def readings(
         for field in node.fields:
             mean, sd = HEALTHY[field]
             factor = 1.0 + (FAULTS.get(fault or "", {}).get(field, 1.0) - 1.0) * severity
-            reading[field] = round(rng.gauss(mean * factor, sd), 3)
+            reading[field] = bounded(field, rng.gauss(mean * factor, sd))
         if "gas_level" in reading:
             reading["gas_alert"] = reading["gas_level"] > 600
         if "moisture_level" in reading:
             reading["water_detected"] = reading["moisture_level"] > 85
         yield reading
+
+
+def seconds(text: str) -> float:
+    """An --interval value: a finite number of seconds, zero or more. A negative one would reach
+    time.sleep and end the run with a traceback after the first post."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a number of seconds") from None
+    if not math.isfinite(value) or value < 0:
+        raise argparse.ArgumentTypeError(f"{text!r} must be a finite number of seconds, zero or more")
+    return value
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -68,7 +83,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--node", default="esp32", choices=sorted(NODES))
     parser.add_argument("--fault", choices=sorted(FAULTS))
     parser.add_argument("--count", type=int, default=10)
-    parser.add_argument("--interval", type=float, default=1.0, help="seconds between readings")
+    parser.add_argument(
+        "--interval", type=seconds, default=1.0, help="seconds between readings (zero or more)"
+    )
     parser.add_argument("--device-id", default="sim-node")
     parser.add_argument(
         "--url",
@@ -140,7 +157,26 @@ def main(argv: list[str] | None = None) -> None:
                     raise SystemExit(exit_code(404)) from None
                 print(f"error: {error_line(error)}", file=sys.stderr)
                 raise SystemExit(exit_code(error.status)) from None
-            except (httpx.TransportError, TimeoutError, ReplyTooLarge) as error:
+            except BadReply:
+                # the server answered but not with JSON: often a proxy or a wrong address. Exit 1 is
+                # phaemosctl's code for an answer nobody expected, so a script reads the same from both
+                print(
+                    "error: the server's answer is not the JSON the API sends: check the address",
+                    file=sys.stderr,
+                )
+                raise SystemExit(EXIT_FAILURE) from None
+            except ReplyTooLarge as error:
+                # phaemosctl judges an over-long reply by its status: an error status keeps its own exit code
+                # and a 2xx one is an answer nobody expected, which exit_code already maps to 1. phaemosctl
+                # says "unexpected answer" for that exit code alone, so an error status is named instead
+                status = error.status or 0
+                code = exit_code(status)
+                if code == EXIT_FAILURE:
+                    print(f"error: unexpected answer ({status}): {error}", file=sys.stderr)
+                else:
+                    print(f"error: the server answered {status}: {error}", file=sys.stderr)
+                raise SystemExit(code) from None
+            except (httpx.TransportError, TimeoutError) as error:
                 print(f"error: cannot get an answer from the server: {type(error).__name__}", file=sys.stderr)
                 raise SystemExit(EXIT_UNAVAILABLE) from None
             if is_duplicate(stored):

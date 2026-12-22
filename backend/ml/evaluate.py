@@ -25,21 +25,38 @@ ANOMALY_SCORE_THRESHOLD = ml_service.ANOMALY_THRESHOLD
 
 def load_model(model_path: str) -> Any:
     """Load a saved bundle. Only a file this server signed is read, so a planted pickle never runs (ml_service._load_file)."""
+    # _load_file reads only from the folder of MODEL_PATH, so it points at this file while it is read and is put back
+    # afterwards: a caller in the same process (a test, a notebook) keeps the API's own path
+    previous = ml_service.MODEL_PATH
     ml_service.MODEL_PATH = str(model_path)
-    return ml_service._load_file(str(model_path))
+    try:
+        return ml_service._load_file(str(model_path))
+    finally:
+        ml_service.MODEL_PATH = previous
 
 
-def score_rows(model: Any, rows: list[dict]) -> np.ndarray:
-    """Score each reading on the 0-1 scale the dashboard shows."""
+def score_rows(model: Any, rows: list[dict], device_ids: list | None = None) -> np.ndarray:
+    """
+    Score each reading on the 0-1 scale the dashboard shows. A reading no model can score is NaN.
+
+    device_ids, when given, names each reading's machine so its own model can score it, as the API does. Without them
+    only the node type and general models apply. The machine's running state is left alone (track=False).
+    """
     ml_service._model = model
     try:
-        return np.array([ml_service.score_reading(r)[0] for r in rows])
+        scores = []
+        for i, row in enumerate(rows):
+            device_id = device_ids[i] if device_ids is not None else None
+            score = ml_service.score_reading(row, device_id=device_id, track=False)[0]
+            scores.append(np.nan if score is None else score)
+        return np.array(scores, dtype=float)
     finally:
         ml_service._model = None
 
 
 def evaluate_precision_recall(scores: np.ndarray, y_true: Any) -> dict:
-    y_pred = (scores >= ANOMALY_SCORE_THRESHOLD).astype(int)
+    # an unscored reading (NaN, see score_rows) is not flagged, which is what the API does with it: NaN compares false
+    y_pred = (np.asarray(scores, dtype=float) >= ANOMALY_SCORE_THRESHOLD).astype(int)
     y_true = np.asarray(y_true)
     precision, recall, f1, _ = precision_recall_fscore_support(y_true, y_pred, average="binary", zero_division=0)
     return {
@@ -71,7 +88,7 @@ def plot_anomaly_distribution(scores: list, output_path: str) -> None:
     plt.close(fig)
 
 
-def generate_report(model_path: str, data_path: str, output_path: str) -> None:
+def generate_report(model_path: str, data_path: str, output_path: str) -> dict:
     Path(output_path).mkdir(parents=True, exist_ok=True)
 
     model = load_model(model_path)
@@ -84,9 +101,11 @@ def generate_report(model_path: str, data_path: str, output_path: str) -> None:
     rows = df[cols].astype(object).where(df[cols].notna(), None).to_dict("records")
     y_true = df["is_anomaly"].astype(int).to_numpy()
 
-    scores = score_rows(model, rows)
+    device_ids = df["device_id"].astype(str).tolist() if "device_id" in df.columns else None
+    scores = score_rows(model, rows, device_ids)
     metrics = evaluate_precision_recall(scores, y_true)
-    scores = scores.tolist()
+    n_unscored = int(np.isnan(scores).sum())
+    scores = scores[~np.isnan(scores)].tolist()
 
     n_anomalies = int(y_true.sum())
     plot_path = str(Path(output_path) / "anomaly_distribution.png")
@@ -98,8 +117,11 @@ def generate_report(model_path: str, data_path: str, output_path: str) -> None:
         "f1":           metrics["f1"],
         "n_samples":    len(df),
         "n_anomalies":  n_anomalies,
+        # readings no model could score (a missing column, no model for the machine). They count as not flagged
+        "n_unscored":   n_unscored,
         "threshold":    ANOMALY_SCORE_THRESHOLD,
         "generated_at": datetime.now(timezone.utc).isoformat(),
     }
     report_path = Path(output_path) / "report.json"
     report_path.write_text(json.dumps(report, indent=2))
+    return report

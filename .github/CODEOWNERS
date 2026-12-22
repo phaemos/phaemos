@@ -1,14 +1,14 @@
 # CODEOWNERS
-# All files in this repository are owned by @zaccesss.
-# This file exists so that any pull request automatically requests a review.
-* @zaccesss
+# every file is owned by @zaccesss and the @phaemos/maintainers team, so any pull request
+# automatically asks both for a review.
+* @zaccesss @phaemos/maintainers
 
 # the workflows, the scripts they run and the secret scanner's settings decide what ships and what
 # passes, so they are listed on their own. GitHub applies the LAST matching line, so each of these
-# lines must name an owner that resolves: a team name that does not exist would leave the path with
-# no owner at all. A team can replace the owner here later, once it exists and has write access.
-# The main ruleset requires code owner review: see .github/workflows/README.md.
-/.github/ @zaccesss
-/infra/scripts/ @zaccesss
-/.github/gitleaks.toml @zaccesss
-/.github/gitleaksignore @zaccesss
+# lines must name owners that resolve: a team without write access to this repository would leave
+# the path with no owner of its own. The maintainers team has write access, which is what makes it
+# a valid owner here. Code owner review is not a required rule on main today, so these lines ask
+# for a review and do not block a merge on their own. Requiring it is a ruleset setting.
+/.github/ @zaccesss @phaemos/maintainers
+/infra/scripts/ @zaccesss @phaemos/maintainers
+/.github/gitleaks.toml @zaccesss @phaemos/maintainers

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { parseChangelog, type Release } from './changelog';
+import { parseChangelog, type Release } from './changelog.ts';
 
 let cached: Release[] | null = null;
 

@@ -24,6 +24,7 @@
 #include <avr/io.h>
 #include <avr/wdt.h>
 #include "linkframe.h"
+#include "nano_logic.h"
 #include "sensors.h"
 
 // use a named constant for the interval rather than a magic number so it
@@ -92,7 +93,7 @@ class LineBuffer : public Print {
 public:
     void reset() { len_ = 0; overflow_ = false; }
     size_t write(uint8_t c) override {
-        if (len_ >= LINE_MAX - 8) {   // room is kept for *CCCC and CR LF
+        if (len_ >= LINE_MAX - (LINK_SEAL_BYTES + 1)) {   // room is kept for *CCCC and CR LF
             overflow_ = true;
             return 0;
         }
@@ -101,12 +102,7 @@ public:
     }
     // add the checksum of everything so far, then CR LF.
     void seal() {
-        uint16_t crc = link_crc16((const uint8_t *)buf_, len_);
-        buf_[len_++] = '*';
-        link_hex4(crc, &buf_[len_]);
-        len_ += 4;
-        buf_[len_++] = '\r';
-        buf_[len_++] = '\n';
+        len_ = link_seal(buf_, len_);
     }
     // sends the line unless it overflowed.
     void send() {
@@ -129,12 +125,9 @@ static unsigned long last_report_ms = 0;
 // data lines sent since boot.  it wraps at 65535 and a pong does not move it.
 static uint16_t seq = 0;
 
-// whole seconds since boot.  millis() wraps after 49 days, so the seconds are accumulated
-// from the elapsed time on every pass of loop() and keep counting.  each pass is far shorter
-// than the wrap, so the unsigned subtraction is always right.
-static unsigned long uptime_s = 0;
-static unsigned long uptime_rem_ms = 0;
-static unsigned long uptime_last_ms = 0;
+// whole seconds since boot, updated on every pass of loop().  nano_logic.h says how the millis()
+// wrap is handled.
+static NanoUptime uptime = {0, 0, 0};
 
 // status bits that hold for the whole boot, from the reset cause.
 static uint8_t boot_status = 0;
@@ -144,38 +137,14 @@ static uint8_t rx_len = 0;
 static bool    rx_skip = false;
 
 static void updateUptime() {
-    unsigned long now = millis();
-    uptime_rem_ms += now - uptime_last_ms;
-    uptime_last_ms = now;
-    while (uptime_rem_ms >= 1000UL) {
-        uptime_rem_ms -= 1000UL;
-        uptime_s++;
-    }
+    nano_uptime_update(&uptime, millis());
 }
 
-// answer PING:<n> with PONG:<n>*CCCC.  the line must be exactly the word, a colon and one to
-// five digits that make a number up to 65535.  anything else is ignored without a word.
+// answer PING:<n> with PONG:<n>*CCCC.  nano_parse_ping says what counts as a ping.  anything else
+// is ignored without a word.
 static void handleLine(const char *s, uint8_t len) {
-    static const char word[] = "PING:";
-    if (len > 0 && s[len - 1] == '\r') {
-        len--;
-    }
-    if (len < 6 || len > 10) {
-        return;
-    }
-    for (uint8_t i = 0; i < 5; i++) {
-        if (s[i] != word[i]) {
-            return;
-        }
-    }
-    unsigned long n = 0;
-    for (uint8_t i = 5; i < len; i++) {
-        if (s[i] < '0' || s[i] > '9') {
-            return;
-        }
-        n = n * 10 + (unsigned long)(s[i] - '0');
-    }
-    if (n > 65535UL) {
+    uint16_t n;
+    if (!nano_parse_ping(s, len, &n)) {
         return;
     }
     line.reset();
@@ -235,7 +204,7 @@ void setup() {
         boot_status |= ST_RESET_WATCHDOG;
     }
 #endif
-    uptime_last_ms = millis();
+    uptime.last_ms = millis();
 
 #ifdef NANO_WATCHDOG
     // longest legitimate pass of loop() is about 0.35 s (see the README), so 8 s leaves a wide
@@ -307,7 +276,7 @@ void loop() {
         line.print(F(",SEQ:"));
         line.print(seq);
         line.print(F(",UP:"));
-        line.print(uptime_s);
+        line.print(uptime.s);
         line.print(F(",VCC:"));
         line.print(vcc);
         line.seal();    // adds *CCCC and the CR LF the ESP32 uses as a line delimiter

@@ -33,11 +33,12 @@ void initMQ2(bool skipWarmup) {
 }
 
 bool mq2WarmingUp() {
-    if (!s_warmupDone && millis() >= MQ2_WARMUP_MS) {
-        s_warmupDone = true;
+    bool was = s_warmupDone;
+    bool warming = mq2WarmupStep(&s_warmupDone, millis());
+    if (!was && s_warmupDone) {
         Serial.println("[MQ2] warm-up finished - gas alarm is now active");
     }
-    return !s_warmupDone;
+    return warming;
 }
 
 bool mq2Fault() {
@@ -49,29 +50,21 @@ bool mq2Disagree() {
 }
 
 void readMQ2(float* gas_level, bool* gas_alert, int* raw_counts, bool* digital_low) {
-    // read the 12-bit ESP32 ADC (0-4095) and map it to 0-1023 so the
-    // gas_level value matches the 10-bit scale used in Phaemos telemetry
-    // for consistency with the Arduino Uno nodes.
+    // the 12-bit reading goes onto the 10-bit scale used in Phaemos telemetry, for consistency
+    // with the satellite nodes. the arithmetic and the judgement are in analog_checks.h.
     int raw = analogRead(MQ2_ANALOG_PIN);
-    *gas_level = map(raw, 0, 4095, 0, 1023);
     *raw_counts = raw;
 
     // a LOW digital output is an alert because the MQ-2 comparator pulls the DO pin LOW when
     // the gas concentration exceeds the pot setpoint.
     bool low = (digitalRead(MQ2_DIGITAL_PIN) == LOW);
     *digital_low = low;
-    *gas_alert = false;
 
-    // the heater reads as gas until it has warmed, so hold the alarm back.
-    if (mq2WarmingUp()) {
-        s_fault    = false;
-        s_disagree = false;
-        return;
-    }
-
-    // after the warm-up the two paths are judged together (see gasJudge)
-    GasJudgement g = gasJudge(raw, low);
-    *gas_alert = g.alarm;
+    // the heater reads as gas until it has warmed, so the alarm is held back until then. after the
+    // warm-up the two paths are judged together (see gasJudge).
+    Mq2Pass g = mq2Pass(raw, low, mq2WarmingUp());
+    *gas_level = g.level;
+    *gas_alert = g.alert;
     if (g.fault && !s_fault) {
         Serial.println("[MQ2] FAULT: analogue reading near zero - the module is unplugged "
                        "or its 5 V rail is dead, so the gas alarm is not available");

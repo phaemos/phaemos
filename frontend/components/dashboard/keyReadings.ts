@@ -1,5 +1,5 @@
 import type { Telemetry } from '../../types/index';
-import { currentReading, type Fault } from '../../lib/machineState';
+import { currentReading, type Fault } from '../../lib/machineState.ts';
 
 export interface KeyReading {
   // the telemetry field, so a page can tell which sensor produced it
