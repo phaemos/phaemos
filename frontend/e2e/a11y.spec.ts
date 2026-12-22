@@ -59,7 +59,8 @@ async function tall(page: Page, width = 1280) {
 // a main landmark
 async function openSignedIn(page: Page, path: string) {
   await page.goto(path);
-  await expect(page).toHaveURL(new RegExp(`^${SITE}${path.replace(/[?]/g, '\\?')}$`));
+  // compared as text: the whole address must match, with no pattern characters to escape
+  await expect(page).toHaveURL(`${SITE}${path}`);
   await expect(page.getByRole('main')).toBeVisible();
   await page.waitForLoadState('networkidle');
 }
