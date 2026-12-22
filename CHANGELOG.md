@@ -7,9 +7,11 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
-## [Unreleased]
+## [2.9.0] - 2026-12-22
 
-Tightens the API's request limits and sign-in, keeps the edge gateway and both clients safe from a bad network or a bad reply and adds deploy, launch and repository checks. Also moves one frontend package past a published advisory and repairs a diagram in the architecture guide.
+Tightens the API's request limits and sign-in, keeps the edge gateway and both clients safe from a bad network or a bad reply, adds deploy, launch and repository checks and moves the stack to Redis 8. Every part of the repository gains the tests it lacked. Nothing here is a hardware result: the firmware is proven by host tests and emulation only.
+
+**Before you upgrade from 2.8.0:** if you set up Google, GitHub or Microsoft sign-in, set `GOOGLE_REDIRECT_URI`, `GITHUB_REDIRECT_URI` or `MICROSOFT_REDIRECT_URI` in `backend/.env` to its https address, because outside development the API will not start without it. `ALGORITHM` must be `HS256` (the default) and each `RATE_LIMIT_*` setting must be a count per second, minute, hour or day. Redis moves from 7 to 8, reads the existing data in place and gives the API user the same rights. If you run the monitoring overlay, Grafana 13.4.0 upgrades its volume on first start and cannot go back. Prometheus there scrapes the API from a fixed address set in `METRICS_ALLOWED_NETWORKS`.
 
 ### Security
 
@@ -56,6 +58,9 @@ Tightens the API's request limits and sign-in, keeps the edge gateway and both c
 
 ### Changed
 
+- The stack runs Redis 8 in place of Redis 7.
+- The backend moves to FastAPI 0.168, uvicorn 0.58 and SQLAlchemy 2.0.59 with other patch updates. scikit-learn stays on 1.9.1 because 1.10 makes a saved model too large for the model tests.
+- The docs build moves to pymdown-extensions 14 with patch updates to the other docs tools, the dashboard, the Discord worker and the workflow actions.
 - The edge gateway's HTTP client moves to ureq 3.6, which secures connections with aws-lc-rs in place of ring. Its end-to-end tests use the same provider.
 - The backend lock moves Starlette to 1.11.2, with patch and minor updates to idna, narwhals, opentelemetry-api, prometheus-client, PyYAML, urllib3 and uvloop.
 - The monitoring overlay gives Prometheus a fixed address on a scrape network and sets `METRICS_ALLOWED_NETWORKS` to it.
