@@ -56,6 +56,7 @@ Tightens the API's request limits and sign-in, keeps the edge gateway and both c
 
 ### Changed
 
+- The edge gateway's HTTP client moves to ureq 3.6, which secures connections with aws-lc-rs in place of ring. Its end-to-end tests use the same provider.
 - The backend lock moves Starlette to 1.11.2, with patch and minor updates to idna, narwhals, opentelemetry-api, prometheus-client, PyYAML, urllib3 and uvloop.
 - The monitoring overlay gives Prometheus a fixed address on a scrape network and sets `METRICS_ALLOWED_NETWORKS` to it.
 - Prometheus in the monitoring stack moves from 2.52.0 to 3.17.0 and keeps its data. Grafana 13.4.0 upgrades its volume on first start and cannot go back to an older release on it.

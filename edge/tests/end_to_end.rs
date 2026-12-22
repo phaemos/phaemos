@@ -861,7 +861,7 @@ fn a_certificate_from_an_untrusted_issuer_is_refused_before_the_key_is_sent() {
         PrivateKeyDer::from_pem_file(&key).expect("rustls could not read the key openssl wrote");
     let config = Arc::new(
         rustls::ServerConfig::builder_with_provider(Arc::new(
-            rustls::crypto::ring::default_provider(),
+            rustls::crypto::aws_lc_rs::default_provider(),
         ))
         .with_safe_default_protocol_versions()
         .unwrap()
