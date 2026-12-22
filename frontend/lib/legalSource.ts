@@ -1,8 +1,8 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { LEGAL_VARS, SERVICES } from '@/content/legal/services';
+import { LEGAL_VARS, SERVICES } from '../content/legal/services.ts';
 import type { Metadata } from 'next';
-import { isDraft, parseLegal, type LegalDoc } from './legal';
+import { isDraft, parseLegal, type LegalDoc } from './legal.ts';
 
 const CONTENT_DIR = join(process.cwd(), 'content', 'legal');
 

@@ -6,13 +6,13 @@
 | --- | --- | --- | --- | --- |
 | [`ci.yml`](ci.yml) | Push to `main`, every pull request to `main`, weekly on Sunday 05:00 UTC, manually | Lints, tests and builds every part of the repository. Parts a pull request or a push does not touch are skipped. The weekly and manual runs run every part. It also runs the secret scan, the release and gate script tests and the docs build. One job, `CI passed`, needs all the others. A last job, `CI alert`, runs only when a job failed on a push to `main` of this repository and tells the staff channel on Discord | `contents: read` on each job and nothing else | secret `DISCORD_WEBHOOK_CI_ALERTS` in the `community` environment, read by `CI alert` only |
 | [`audit.yml`](audit.yml) | Called by `ci.yml`, weekly on Monday 06:00 UTC, manually | Dependency audits for Python, Node, Rust and Go | `contents: read` | none |
-| [`codeql.yml`](codeql.yml) | Push to `main`, every pull request, weekly on Monday 08:00 UTC, manually | CodeQL static analysis of Python and JavaScript | `contents: read`, `actions: read` and `security-events: write` on the one job | none |
+| [`codeql.yml`](codeql.yml) | Push to `main`, every pull request, weekly on Monday 08:00 UTC, manually | CodeQL static analysis of Python, JavaScript, Go and Rust. Go is built from `client/go`, never from the repository root, whose `Makefile` would start the development stack | `contents: read`, `actions: read` and `security-events: write` on the one job | none |
 | [`gitleaks-scan.yml`](gitleaks-scan.yml) | Called by `ci.yml`, weekly on Monday 07:00 UTC, manually | Scans every commit of a change (the whole history on the weekly run) and then the working tree for committed secrets | `contents: read` | none |
 | [`markdownlint.yml`](markdownlint.yml) | Push to `main`, every pull request, manually | Lints every markdown file against [`.markdownlint.json`](../../.markdownlint.json) | `contents: read` | none |
 | [`release.yml`](release.yml) | A pushed tag matching `v*.*.*`, never a fork, never a pull request | Verifies the tag, builds `phaemosctl`, the edge gateway and the Python client, writes checksums, attaches build provenance and creates a **draft** GitHub release. It publishes nothing | `contents: read` by default. `contents: write` only on the draft job. `id-token: write` and `attestations: write` only on the checksums job | none |
 | [`publish-pypi.yml`](publish-pypi.yml) | A release is **published** by a person | Downloads the release's Python files, verifies their checksums and build provenance and uploads them to PyPI through trusted publishing | `contents: read` and `attestations: read` on the verify job. `id-token: write` only on the upload job | variable `PUBLISH_PYPI` and the environment `pypi` (both optional) |
 | [`publish-image.yml`](publish-image.yml) | A release is **published** by a person | Builds `backend/Dockerfile` at the release's commit for amd64 and arm64, pushes `ghcr.io/phaemos/phaemos-backend` tagged `X.Y.Z`, `X.Y` and `latest` with an SBOM and attaches a signed build provenance attestation | `contents: read`, `packages: write`, `id-token: write` and `attestations: write` on its one job | none (the built-in token) |
-| [`split.yml`](split.yml) | Push to `main`, manually | Publishes `backend`, `frontend`, `firmware`, `hardware`, `infra`, `client`, `edge` and `discord` to their own read-only repositories | `contents: read` | secret `SPLIT_TOKEN`, variables `OWNER_EMAIL` and `BOT_EMAIL` |
+| [`split.yml`](split.yml) | Push to `main` of `phaemos/phaemos`, manually. Never in a fork | Publishes `backend`, `frontend`, `firmware`, `hardware`, `infra`, `client`, `edge` and `discord` to their own read-only repositories | `contents: read` | secret `SPLIT_TOKEN`, variables `OWNER_EMAIL` and `BOT_EMAIL` |
 | [`discord-relay.yml`](discord-relay.yml) | Releases, issues, discussions, push to `main`, manually | Posts to the community Discord channels | `contents: read` and `actions: read` | secrets `DISCORD_WEBHOOK_ANNOUNCEMENTS`, `DISCORD_WEBHOOK_RELEASES`, `DISCORD_WEBHOOK_FEED`, `DISCORD_WEBHOOK_IDEAS`, `DISCORD_WEBHOOK_RESEARCH`, `DISCORD_TAG_IDEAS` and `DISCORD_TAG_RESEARCH` in the `community` environment |
 | [`biweekly-security-issue.yml`](biweekly-security-issue.yml) | Weekly (acts every second week), manually | Audits the dashboard's production dependencies and opens or updates an issue | `contents: read` and `issues: write` | none (the built-in token) |
 
@@ -40,23 +40,28 @@ GitHub shows a tag as verified when its signature matches a signing key register
 
 | Job | Runs when | What it checks |
 | --- | --- | --- |
-| `workflows` | always | `actionlint` on every workflow (with shellcheck on the `run:` blocks) and [`check-action-pins.sh`](../../infra/scripts/check-action-pins.sh) |
-| `backend-lint` and `backend-test` | `backend/`, `docs/openapi.json` or `docs/api-routes.md` changed | `ruff` and `pytest` against a throwaway PostgreSQL, without the two anomaly model test files |
-| `backend-ml-test` | same | `tests/test_ml_model.py` and `tests/test_ml_replay.py`, which train and replay simulated machines. They took half of the backend suite's 24 minutes, so they run beside `backend-test` and the backend finishes in about half the time |
+| `workflows` | always | `actionlint` on every workflow (with shellcheck on the `run:` blocks), [`check-action-pins.sh`](../../infra/scripts/check-action-pins.sh) and [`check_repo_rules.py`](../scripts/check_repo_rules.py) with its tests. The rules check covers what no other tool reads: every base image and every image in the prod and monitoring Compose files and the workflows is pinned by digest, both Dockerfiles end on a user that is not root, CodeQL's Go build starts in a folder with no build script, the worker audit reads the development packages, `CI passed` and `CI alert` need every job, the `split.yml` guard names this repository, hashed requirement files are installed with `--require-hashes`, `vercel.json` runs a hashed install and a strict build, no two Dependabot pip entries read one file, every `CODEOWNERS` path exists and every link in `SECURITY.md` resolves |
+| `backend-lint` and `backend-test` | `backend/`, `docs/openapi.json` or `docs/api-routes.md` changed | `ruff` and `pytest` against a throwaway PostgreSQL, without the three anomaly model test files |
+| `backend-ml-test` | same | `tests/test_ml_model.py`, `tests/test_ml_replay.py` and `tests/test_ml_scripts.py`, which train and replay simulated machines. They took half of the backend suite's 24 minutes, so they run beside `backend-test` and the backend finishes in about half the time |
 | `backend-lock` | same | `infra/scripts/lock-requirements.sh --check`: `backend/requirements.lock` still matches `requirements.txt` |
 | `backend-extras` | same | `make openapi` gives the committed `docs/openapi.json` and `docs/api-routes.md`. A first install (tables then migrations) works. A second run of the migrations applies nothing and leaves the schema unchanged. The route class table test passes |
-| `frontend-check` | `frontend/` changed | ESLint, unit tests and a production build |
-| `client-python`, `client-go`, `edge` and `discord` | their folder changed | as before |
-| `firmware` | `firmware/` changed | `make firmware-check` (every PlatformIO environment plus the host tests of the hub and the Black Pill) and the MicroPython node's tests |
+| `frontend-check` | `frontend/` changed | ESLint, unit tests, `tsc --noEmit` and a production build |
+| `frontend-browser` | `frontend/` changed | the component tests in jsdom (`npm run test:components`), then Playwright (`npm run test:e2e`) against a production build on port 3100 and a development API on port 8100 with an empty PostgreSQL. Turnstile uses Cloudflare's published test keys and no analytics request leaves the browser. A failed run keeps the Playwright report for seven days |
+| `client-python` and `edge` | their folder changed | as before |
+| `client-go` | `client/go/` changed | gofmt, vet and tests twice: on the oldest Go the module allows (the `go` line in `go.mod`) and on the release toolchain |
+| `discord` | `discord/` changed | `ruff`, `pytest` and the layout checks for the server tooling, then the worker's `npm run verify` (content check, types, lint, the id and key scan, tests and a local dry-run bundle). Nothing is deployed |
+| `firmware` | `firmware/` changed | `make firmware-check` (every PlatformIO environment plus the host tests of the hub, the Black Pill and the Nano), the MicroPython node's tests and the hub provisioning script's tests |
 | `infra` | `infra/` changed | shellcheck on `infra/scripts`, `bash -n` on each script and the deploy guard tests |
+| `deploy-config` | `infra/`, `backend/` or `frontend/` changed | `docker compose config` on the dev, prod and monitoring Compose files with dummy values for the required settings, `nginx -t` on `infra/nginx/api.phaemos.com.conf` in Ubuntu 24.04 with the distribution's nginx (the CORS file rendered by `render-cors.sh` and a throwaway certificate at the Certbot paths) and hadolint on both Dockerfiles, failing on any finding down to style. Then `rehearse-deploy.sh --static` and the test scripts for the DNS check, the post-launch check and the Docker key check. The first Compose command reads the root `docker-compose.yml`, which includes the dev file. The job's comment lists what it assumes. Its two images are pinned by digest and refreshed by hand |
+| `monitoring` | `infra/` changed | [`check-start.sh`](../../infra/monitoring/check-start.sh) starts the two pinned monitoring images with the repository's files: `promtool` reads the scrape file, Prometheus loads every scrape job and Grafana becomes healthy with the Prometheus data source as default, lists every provisioned dashboard and sends a content security policy. A Dependabot pull request that moves either image is tested here |
 | `secret-scan` | always | gitleaks over every commit of the change and then the working tree, so a secret added in one commit and removed in the next is still found |
 | `scripts` | `infra/`, `CHANGELOG.md`, `client/` or `edge/` changed | the gate's tests with crafted commits and the release scripts: the checksum step 200 times, the version check and release notes against fixtures and real builds of `phaemosctl`, the Python client and the edge gateway |
-| `docs` | `docs/`, `mkdocs.yml` or the backend changed | `make openapi` and then `mkdocs build --strict`. The browser check `docs/overrides/check_site.py` is not run here because it needs a Chromium that nothing in the repository pins. Run it locally as `docs/README.md` says |
+| `docs` | `docs/`, `mkdocs.yml` or the backend changed | `make openapi`, `mkdocs build --strict` and then `docs/overrides/check_site.py --no-browser`: the search index must hold entries and find a known word and no numbered list step may be folded into the paragraph above it. The strict build passes both faults. The script's browser checks are not run here because they need a Chromium that nothing in the repository pins. Run them locally as `docs/README.md` says |
 | `audit` | the language's folder changed | see the next section |
 | `ci-alert` | a job failed on a push to `main` or the weekly run of `phaemos/phaemos` | runs `discord/relay/post.py --ci-failure`. The alert holds the run number and a link and nothing from a log. It never runs for a pull request or a fork |
 | `CI passed` | always | the single required check |
 
-`go.mod` says `go 1.24` and the workflows build with Go 1.27.5. The two differ on purpose: the `go` line is the oldest language version the module may be built with and a build with a newer toolchain is allowed. The release and the audit use a patched toolchain because the standard library is compiled into the binary and the 1.24 line has known vulnerabilities. The module does not need 1.27 to compile.
+`go.mod` says `go 1.24` and the workflows build with Go 1.27.5. The two differ on purpose: the `go` line is the oldest language version the module may be built with and a build with a newer toolchain is allowed. The release and the audit use a patched toolchain because the standard library is compiled into the binary and the 1.24 line has known vulnerabilities. The module does not need 1.27 to compile. `client-go` tests on both: the oldest Go the module allows and the release toolchain.
 
 The gitleaks binary in `gitleaks-scan.yml` is pinned to a version and to the SHA-256 from that release's own checksums file. A download that does not match stops the job. Change the two together.
 
@@ -68,7 +73,7 @@ Nginx: `infra/scripts/check-nginx.sh` compares the installed site with the repos
 
 ### What the secret scan can and cannot do
 
-The scanner's settings are read from fixed paths, `.github/gitleaks.toml` and `.github/gitleaksignore`. For a pull request they come from the base branch and not from the change. Adding or editing `.gitleaks.toml` or `.gitleaksignore` in a pull request does not change the scan (the CODEOWNERS lines for them are a second guard). Without a file at the base the scanner's default rules apply. To allow a known harmless finding a maintainer adds it to `.github/gitleaksignore` in its own reviewed pull request.
+The scanner's settings are read from fixed paths, `.github/gitleaks.toml` and `.github/gitleaksignore`. For a pull request they come from the base branch and not from the change. Adding or editing `.gitleaks.toml` or `.gitleaksignore` in a pull request does not change the scan. The `/.github/` line in `CODEOWNERS` covers both fixed paths as a second guard. Without a file at the base the scanner's default rules apply. `.github/gitleaksignore` does not exist today. To allow a known harmless finding a maintainer creates it in its own reviewed pull request.
 
 A comment in the source that tells the scanner to skip its own line (the word gitleaks, a colon and the word allow) works on that line and no option turns it off. [`run-gitleaks.sh`](../../infra/scripts/run-gitleaks.sh) therefore fails a pull request that adds one. A reviewer should still search the change for it, in files of every kind. The check covers added lines of the pull request. It cannot see one that is already in the history.
 
@@ -78,8 +83,8 @@ The scan reads only what is committed. It does not find a secret that is split a
 
 | Language | Tool (pinned) | What it reads | What fails the build |
 | --- | --- | --- | --- |
-| Python | `pip-audit` 2.10.1 | `backend/requirements.lock`, which is what the production image installs | Any known vulnerability. `pip-audit` has no severity filter. The lock holds only what ships so each finding is one to read the same day |
-| Node | `npm audit` (the npm that ships with Node 24) | `frontend/package-lock.json` and `discord/worker/package-lock.json`, production packages only | High and critical. Packages that only build or test the code are not in the gate. Moderate and low findings reach the issue that `biweekly-security-issue.yml` opens |
+| Python | `pip-audit` 2.10.1 | `backend/requirements.lock`, which is what the production image installs. Also `client/python`, whose declared runtime dependencies have no lock and are resolved the way `pip install` would today | Any known vulnerability. `pip-audit` has no severity filter. The lock holds only what ships so each finding is one to read the same day |
+| Node | `npm audit` (the npm that ships with Node 24) | `frontend/package-lock.json` (production packages only) and `discord/worker/package-lock.json` (every package, because the worker has no runtime packages and its build and deploy tools are what run with its token) | High and critical, for both. The dashboard's build and test packages are not in the gate. Moderate and low findings in the dashboard's production packages reach the issue that `biweekly-security-issue.yml` opens. Moderate and low findings in the worker and in the dashboard's build and test packages are printed in the job's log and reported nowhere else |
 | Rust | `cargo-audit` 0.23.0 | `edge/Cargo.lock` | Any advisory that names a vulnerability. Warnings (unmaintained or yanked crates) are printed and do not fail |
 | Go | `govulncheck` 1.10.0 | `client/go` | Only a vulnerable function the code can actually reach, which is what `govulncheck` reports. The audit and the release build use Go 1.27.5 and not the 1.24 that `go.mod` names. The standard library is compiled into the binary and the 1.24 line has known vulnerabilities |
 
@@ -170,14 +175,14 @@ A tag such as `v4` can be moved by whoever controls the action's repository so a
 | --- | --- | --- |
 | `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
 | `actions/setup-python` | v7.1.0 | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` |
-| `actions/setup-node` | v7.1.0 | `949feb2413d6458794dcd2491c4babbbce0c15c1` |
-| `actions/setup-go` | v7.0.0 | `b7ad1dad31e06c5925ef5d2fc7ad053ef454303e` |
+| `actions/setup-node` | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` |
+| `actions/setup-go` | v7.1.0 | `d8cbb8045d7f43706b9177cceb36c1f91a6644d5` |
 | `actions/cache` | v6.1.0 | `55cc8345863c7cc4c66a329aec7e433d2d1c52a9` |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
 | `actions/attest-build-provenance` | v4.2.2 | `4d101475d8b20a2381f78447822ac1eab6504dd8` |
-| `github/codeql-action` (`init`, `autobuild` and `analyze`) | v4.39.4 | `1bd86f2fdb4b86187fa4059f16f31a3202acc9ea` |
-| `DavidAnson/markdownlint-cli2-action` | v25.0.0 | `696eb3f2509270d7b882d2aa68347bc676e7af34` |
+| `github/codeql-action` (`init`, `autobuild` and `analyze`) | v4.39.5 | `915412ff23e8b7659517e607487dbeae018f2934` |
+| `DavidAnson/markdownlint-cli2-action` | v25.1.0 | `3ce8f712b5d8f31acd8e201be6d97e3d2bb23eb7` |
 | `pypa/gh-action-pypi-publish` | v1.14.3 | `7245906fb61fa33a13554f9d5fb856fe61758086` |
 | `docker/setup-qemu-action` | v4.4.0 | `99012661954931238ded8c8b007157a8430204e1` |
 | `docker/setup-buildx-action` | v4.4.1 | `f87e5991a6d7451dcb8d9637bfbc97413f497069` |
@@ -206,12 +211,12 @@ A tag such as `v4` can be moved by whoever controls the action's repository so a
 | Actions | Full commit and a version comment (above) |
 | Python build tools in the release (`build`, `setuptools`, `packaging`, `pyproject-hooks`) | A hashed file, `infra/scripts/release-build-requirements.txt`, installed with `--require-hashes` |
 | Rust compiler for the edge gateway | `edge/rust-toolchain.toml` (1.99.1) for the release, CI and local builds |
-| Go toolchain for the release, audit and script tests | Exact version 1.27.5 in the workflow |
+| Go toolchain for the release, audit, script tests and the second `client-go` run | Exact version 1.27.5 in the workflow |
 | `cargo-audit`, `govulncheck`, `pip-audit`, `ruff`, `pytest`, `platformio`, `actionlint-py`, `shellcheck-py`, `pip-tools` | Exact version, no hashes. `go install` is checked by `go.sum` and the Go checksum database and `cargo install --locked` uses the crate's lock file |
 | gitleaks | Version and SHA-256 of the archive, checked before it runs |
 | PostgreSQL in CI | Image tag and digest |
 | Backend runtime | `backend/requirements.lock` with hashes |
-| Docs tools | Exact versions in `requirements-docs.txt`, no hashes |
+| Docs tools | Exact versions and hashes in `requirements-docs.txt`, installed with `--require-hashes` in CI, `make docs-check` and the Vercel build |
 | Not pinned | `client/python` dependency ranges (`.[dev]` and `setuptools>=80`) in the client's own CI job, the Python and Node minor versions the setup actions pick and the runner images. Nothing in the release path depends on them except the Python minor version, which only changes the file times and metadata the build tool writes |
 
 Update a tool the same way in one pull request that says why.

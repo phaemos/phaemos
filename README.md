@@ -21,7 +21,7 @@ Reveal before failure. PHAEMOS is an open industrial IoT platform for predictive
 - **Real-time pipeline.** A FastAPI backend scores and stores every reading in PostgreSQL and streams it to the dashboard over WebSocket.
 - **Anomaly detection.** Each machine's own model (an Isolation Forest, a per-sensor baseline and a change detector) scores each reading as it arrives and raises an alert when the machine stays out of its normal. It needs no labelled fault data. Its figures so far come from simulated machines only: see [what it detects and what it does not](docs/architecture.md#the-anomaly-model).
 - **Operations built in.** Alert rules, maintenance windows, tickets, webhooks to Slack, Discord and Teams, email and SMS, an audit log of every change and role-based access with optional two-factor enrolment.
-- **Resilient at the edge.** A Rust gateway beside the machines reads a node's serial output, spools every reading to disk during a network outage and sends it on once the link returns. The spool holds up to 8 MiB and seven days, so only a very long outage loses the oldest readings.
+- **Resilient at the edge.** A Rust gateway beside the machines reads readings as JSON lines on standard input (from a serial bridge or any other program), spools every reading to disk during a network outage and sends it on once the link returns. The spool holds up to 8 MiB and seven days, so only a very long outage loses the oldest readings.
 - **Tools for developers.** A Python SDK, a simulator with injectable faults and a Go CLI for load testing.
 
 ## The name
@@ -48,7 +48,7 @@ flowchart LR
     STM -- "UART" --> ESP
     NANO -- "serial" --> ESP
     EDGE["Rust edge gateway<br/>spools through outages"]
-    NODES -. "serial" .-> EDGE
+    BRIDGE["Serial bridge or script"] -. "JSON lines on standard input" .-> EDGE
     ESP -- "POST every 5 s" --> API
     PICO -- "POST over Wi-Fi" --> API
     EDGE -- "forwards in order" --> API
@@ -85,7 +85,7 @@ cp .env.example .env
 make dev
 ```
 
-The dashboard is then on `http://localhost:3000` and the API on `http://localhost:8000`, with interactive docs at `http://localhost:8000/docs`.
+The dashboard is then on `http://localhost:3000` and the API on `http://localhost:8000`, with interactive docs at `http://localhost:8000/docs`. `make dev` waits for the API to create its tables, then applies the SQL migrations that are not applied yet (the audit log among them) before it starts the dashboard. If it cannot, it stops and says so. Without Make, `docker compose up --build` starts the stack but applies no migrations: run `bash infra/scripts/migrate.sh dev` once the API answers.
 
 ### Without hardware
 

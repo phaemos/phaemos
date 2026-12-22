@@ -4,7 +4,7 @@ Each sensor has a `.h` header and `.cpp` implementation. Include the header in `
 
 | File pair | Sensor | Interface | Notes |
 |---|---|---|---|
-| bme280.h / .cpp | BME280 | I2C 0x76 | Temperature, humidity, pressure |
+| bme280.h / .cpp | BME280 (or BMP280) | I2C 0x76, then 0x77 | Temperature, humidity, pressure |
 | mpu6050.h / .cpp | MPU6050 | I2C 0x68 | Accelerometer, gyroscope (6-axis) |
 | ina219.h / .cpp | INA219 | I2C 0x40 | Bus voltage, current, power |
 | mlx90614.h / .cpp | MLX90614 | I2C 0x5A | Non-contact IR surface temperature |
@@ -18,7 +18,8 @@ Each sensor has a `.h` header and `.cpp` implementation. Include the header in `
 | input_voltage.h / .cpp | 12 V input | Analogue GPIO39 | Calibrated millivolts times 11 (100 kohm over 10 kohm) |
 | sensor_rail.h / .cpp | Sensor supply switch | GPIO14 (input except while cycling) | Power-cycles the 3.3 V feed to the cable sensors |
 | health.h / .cpp | none | none | State and since time per sensor key, plus the serial link watch. No Arduino types, so the host test builds it |
-| analog_checks.h | none | none | The microphone and moisture bands and the 12 V conversion. Header only. The LDR has no fault band |
+| analog_checks.h | none | none | The microphone and moisture bands, the MQ-2 level with its warm-up and judgement plus the 12 V averaging and conversion. Header only. The LDR has no fault band. `test_host/test_health.cpp` and `test_host/test_analog.cpp` cover it |
+| mic_window.h | none | none | The microphone's 20 ms sampling window, with the clock and the ADC passed in. It always takes at least one sample. Header only, covered by `test_host/test_analog.cpp` |
 | content_checks.h | none | none | Register checks that show a part has reset (BME280 and BMP280 `ctrl_meas`, MPU6050 sleep bit, INA219 calibration and overflow, AS5600 magnet) and the DS18B20 power-on value. Header only |
 | mcp23017.h / .cpp | MCP23017 port expander | I2C 0x20 (revised board only) | The Wire binding and the start-up and loop hooks. Compiled in only when `HAS_EXPANDER` is 1, so the present board's image carries none of it |
 | mcp23017_logic.h | none | none | The driver's decisions: the pin table, the start sequence, the read-back check, the debounce and the failure handling. No Arduino types, so the host test drives it against a scripted chip. Header only |

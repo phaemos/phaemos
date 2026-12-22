@@ -27,3 +27,19 @@ static inline void link_hex4(uint16_t value, char *out) {
         out[i] = (char)(nibble < 10 ? '0' + nibble : 'A' + (nibble - 10));
     }
 }
+
+// bytes link_seal adds after the body: the star, four hex digits, CR and LF.
+#define LINK_SEAL_BYTES 7
+
+// finish a line in place: append *CCCC (the checksum of the len body bytes) and CR LF.  buf must
+// have room for LINK_SEAL_BYTES more bytes.  returns the new length.  the data line and the pong
+// are both sealed here, so the host test checks the exact bytes the node sends.
+static inline size_t link_seal(char *buf, size_t len) {
+    uint16_t crc = link_crc16((const uint8_t *)buf, len);
+    buf[len++] = '*';
+    link_hex4(crc, &buf[len]);
+    len += 4;
+    buf[len++] = '\r';
+    buf[len++] = '\n';
+    return len;
+}

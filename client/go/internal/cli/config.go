@@ -65,26 +65,52 @@ func loadConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cannot read the config file %s: %w", path, err)
 	}
-	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("the config file %s is a link or not a regular file", path)
+	if err := checkConfigFile(path, info); err != nil {
+		return nil, err
 	}
-	if permissionBitsApply {
-		if mode := info.Mode().Perm(); mode&0o077 != 0 {
-			return nil, fmt.Errorf("the config file %s has mode %03o: other users can read it. Run: chmod 600 %s", path, mode, path)
-		}
-		if !ownedByMe(info) {
-			return nil, fmt.Errorf("the config file %s belongs to another user", path)
-		}
+	afterConfigCheck(path)
+	// the name is opened without following a link and the checks run again on the open handle, so a file
+	// swapped in after the Lstat above (a link, a pipe or another file) is refused rather than read
+	f, err := os.OpenFile(path, os.O_RDONLY|openNoFollow, 0)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read the config file %s (it may have been swapped for a link): %w", path, err)
 	}
-	f, err := os.Open(path)
+	defer f.Close()
+	opened, err := f.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("cannot read the config file %s: %w", path, err)
 	}
-	defer f.Close()
+	if err := checkConfigFile(path, opened); err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) {
+		return nil, fmt.Errorf("the config file %s changed while it was being read: try again", path)
+	}
 	if err := parseConfig(f, cfg); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return cfg, nil
+}
+
+// afterConfigCheck runs between the check of the name and the open. It does nothing outside the tests,
+// which use it to swap the file in that gap.
+var afterConfigCheck = func(string) {}
+
+// checkConfigFile refuses a link, anything but a regular file, a file other users can read and a file
+// that belongs to someone else.
+func checkConfigFile(path string, info os.FileInfo) error {
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("the config file %s is a link or not a regular file", path)
+	}
+	if permissionBitsApply {
+		if mode := info.Mode().Perm(); mode&0o077 != 0 {
+			return fmt.Errorf("the config file %s has mode %03o: other users can read it. Run: chmod 600 %s", path, mode, path)
+		}
+		if !ownedByMe(info) {
+			return fmt.Errorf("the config file %s belongs to another user", path)
+		}
+	}
+	return nil
 }
 
 func parseConfig(r io.Reader, cfg *Config) error {

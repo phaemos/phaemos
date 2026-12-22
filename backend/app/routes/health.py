@@ -3,6 +3,7 @@ Health routes - fleet summary for authenticated users and a public
 status check for uptime monitors and the frontend status page.
 """
 
+import re
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -153,6 +154,20 @@ def readiness(request: Request):
     return Live(status="ok")
 
 
+# an uptime monitor matches the raw /status body for the word "operational" while the version is free text from
+# RELEASE_VERSION. A release name that held the word would keep a degraded answer green, so only a plain release tag
+# without it is published and anything else reads "unknown"
+STATUS_KEYWORD = "operational"
+_RELEASE_TAG = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}")
+
+
+def _published_version() -> str:
+    version = settings.release_version
+    if not _RELEASE_TAG.fullmatch(version) or STATUS_KEYWORD in version.lower():
+        return "unknown"
+    return version
+
+
 @public_router.get("/status", response_model=Status, operation_id="status_page")
 # each call opens a database session and a Redis connection and the page polls every 30 seconds,
 # so 120 a minute an address is far more than a page or an uptime monitor needs
@@ -161,7 +176,7 @@ def status_check(request: Request):
     """Public endpoint - no auth required. Used by uptime monitors."""
     db_status = _check_db()
     redis_status = _check_redis()
-    overall = "operational" if db_status == "ok" and redis_status == "ok" else "degraded"
+    overall = STATUS_KEYWORD if db_status == "ok" and redis_status == "ok" else "degraded"
     return {
         "status": overall,
         "api": "ok",
@@ -170,6 +185,6 @@ def status_check(request: Request):
         # none (no model file yet), ok, legacy (a file from before missing values stopped being filled with zero) or
         # error (the file will not load, so readings are stored without a score). deploy.sh fails on error
         "model": ml_service.model_state(),
-        "version": settings.release_version,
+        "version": _published_version(),
         "updated_at": datetime.now(timezone.utc),
     }

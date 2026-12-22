@@ -66,8 +66,7 @@ private:
 };
 
 CertTime toCertTime(const mbedtls_x509_time& t) {
-    CertTime c = { t.year, t.mon, t.day, t.hour, t.min, t.sec };
-    return c;
+    return certTimeFrom(t);
 }
 
 // what the hub checks after the handshake and before it sends anything. the core's mbedTLS is built

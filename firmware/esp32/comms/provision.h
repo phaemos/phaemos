@@ -5,11 +5,13 @@
 // one command per line, ASCII, at most PROV_LINE_MAX bytes, ending in LF or CR LF:
 //   SSID <text>      the Wi-Fi network name (1 to 32 printable characters)
 //   PASS <text>      the Wi-Fi password (8 to 63 printable characters). "PASS" alone is an open network
-//   URL <address>    the telemetry endpoint. https:// with a host name (http:// only in a bench build).
-//                    an address ending in a slash is refused, because the server answers 404 for it
+//   URL <address>    the telemetry endpoint, at most 159 characters. https:// with a host name (http://
+//                    only in a bench build). an address ending in a slash is refused, because the
+//                    server answers 404 for it
 //   ID <text>        the device id (1 to 39 letters, digits, hyphens or underscores)
 //   KEY <text>       the device key (16 to 96 letters, digits and - _ . ~ + / =)
-//   SHOW             what is set. the password and the key are never shown, only whether they are set
+//   SHOW             what is set. the password and the key are never shown, only whether they are set.
+//                    the address comes last, so a reply cut at PROV_REPLY_BYTES loses only its end
 //   SAVE             store every value and restart. refused until all five are set
 //   CLEAR            forget everything that is stored and restart
 //   HELP             the list above
@@ -26,6 +28,8 @@
 #define PROV_URL_MAX    159
 #define PROV_ID_MAX     39
 #define PROV_KEY_MAX    96
+// the reply buffer esp32.ino hands provLine. SHOW fits every field but the address inside it
+#define PROV_REPLY_BYTES 128
 
 struct ProvFields {
     char    ssid[PROV_SSID_MAX + 1];

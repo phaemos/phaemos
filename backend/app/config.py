@@ -1,6 +1,10 @@
+import ipaddress
+import re
+import socket
 from pathlib import Path
+from urllib.parse import urlsplit
 
-from pydantic import model_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +30,55 @@ DEVELOPMENT_ONLY = (
     "a database on this machine or the compose network only (otherwise the start is refused)",
 )
 
+# the JWT algorithms ALGORITHM may name. Every token is signed with a 32 byte key derived for its purpose
+# (app/services/keys.py), which is an HMAC key. An HMAC key must be at least as long as the hash's output (RFC 7518 section
+# 3.2), so HS384 and HS512 would need longer keys than the derivation gives and an asymmetric algorithm (RS, ES, PS, EdDSA)
+# cannot use an HMAC key at all. "none" signs nothing and the library refuses it with a key, so every sign-in would fail.
+# HS256 is therefore the only one
+JWT_ALGORITHMS = ("HS256",)
+
+# a host made only of these can be a numeric IPv4 address in one of the short forms the C library reads (2130706433,
+# 0x7f.0.0.1, 0177.0.0.1, 127.1 and 0 are all this machine), so it is read the same way
+_NUMERIC_HOST = re.compile(r"[0-9a-fx.]+")
+
+
+def _is_this_machine(host: str) -> bool:
+    # a trailing dot names the same host
+    host = host.rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        if not _NUMERIC_HOST.fullmatch(host):
+            return False
+        try:
+            address = ipaddress.IPv4Address(socket.inet_aton(host))
+        except OSError:
+            return False
+    # Python 3.12 reads an IPv4-mapped address (::ffff:127.0.0.1) as loopback or unspecified by its IPv4 part
+    return address.is_loopback or address.is_unspecified
+
+
+def redirect_uri_problem(uri: str) -> str | None:
+    """Why a provider redirect address is not fit for production. None when it is fit."""
+    parts = urlsplit(uri.strip())
+    if parts.scheme != "https":
+        return "must be an https address"
+    host = (parts.hostname or "").lower()
+    if not host.rstrip("."):
+        return "must name a host"
+    if _is_this_machine(host):
+        return "must not point at this machine"
+    return None
+
+
+# a named rate limit: a whole number of calls per second, minute, hour or day. Both the API's own counter and the library
+# that counts a route's own limit read this form. A value that does not parse would be a server error on every counted
+# request or, for a route's own limit, the limit dropped with only a log line, so it stops the start
+_RATE_LIMIT = re.compile(r"\s*[1-9][0-9]{0,8}\s*/\s*(second|minute|hour|day)s?\s*")
+
+
 # database hosts a development start accepts. Development switches security controls off, so it must not be able
 # to run against a database on another machine by mistake
 _LOCAL_DATABASE_HOSTS = ("localhost", "127.0.0.1", "::1", "db", "host.docker.internal")
@@ -48,19 +101,21 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379"
     # require secret_key with no default - never hard-code secrets in source code
     secret_key: str
-    # use HS256 (HMAC-SHA256) as the signing algorithm to create and verify JWT tokens
+    # the JWT signing algorithm. Only HS256 is accepted (see JWT_ALGORITHMS)
     algorithm: str = "HS256"
     # shorten access tokens to 15 minutes so a stolen token has minimal blast radius;
     # the refresh token (7-day httpOnly cookie) handles silent renewal.
     access_token_expire_minutes: int = 15
     # accept a comma-separated list of frontend URLs allowed to call this API via CORS
     allowed_origins: str = "http://localhost:3000"
-    # addresses allowed to set X-Real-IP, normally the reverse proxy. The private
-    # ranges cover Nginx reaching the API through Docker's network or the host.
     # addresses allowed to set X-Real-IP, normally the reverse proxy. Empty by default: with none configured every
     # forwarded header is ignored and the client is whoever connected. Set it to the one address the proxy connects
     # from (see docs/deployment.md). A broad private range here lets any client choose its own rate limit identity.
     trusted_proxies: str = ""
+    # networks besides loopback that may read /metrics, comma separated (for example the Docker network a Prometheus
+    # container scrapes from). Empty by default: loopback only. A request that came through a proxy is refused whatever
+    # its address (app/main.py, metrics_caller_allowed)
+    metrics_allowed_networks: str = ""
     # production unless a developer states development. An unset, empty or unknown value is production.
     environment: str = "production"
     # the key used before SECRET_KEY, accepted to VERIFY tokens and decrypt stored secrets only, so the key can be
@@ -192,6 +247,10 @@ class Settings(BaseSettings):
         return True if not self.is_development else self.require_session_id
 
     @property
+    def metrics_networks(self) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        return [ipaddress.ip_network(n.strip(), strict=False) for n in self.metrics_allowed_networks.split(",") if n.strip()]
+
+    @property
     def trusted_proxy_networks(self) -> list[str]:
         return [n.strip() for n in self.trusted_proxies.split(",") if n.strip()]
 
@@ -212,6 +271,56 @@ class Settings(BaseSettings):
                         "from inside it can choose its own rate limit identity. Trust the one proxy address instead"
                     )
         return f"trusting X-Real-IP from {text}", warning
+
+    @field_validator("algorithm")
+    @classmethod
+    def _known_algorithm(cls, value: str) -> str:
+        if value not in JWT_ALGORITHMS:
+            raise ValueError(f"ALGORITHM must be one of {', '.join(JWT_ALGORITHMS)}")
+        return value
+
+    @field_validator("rate_limit_anonymous", "rate_limit_signed_in", "rate_limit_write", "rate_limit_sensitive")
+    @classmethod
+    def _valid_rate_limit(cls, value: str, info) -> str:
+        if not _RATE_LIMIT.fullmatch(value):
+            raise ValueError(f"{info.field_name.upper()} must be a count per second, minute, hour or day, such as 120/minute")
+        return value
+
+    # a client id or redirect address of spaces is read as unset everywhere, so the start-up check and the routes agree on
+    # whether a provider is switched on. The redirect address judged is then the one sent to the provider
+    @field_validator(
+        "google_client_id", "github_client_id", "microsoft_client_id",
+        "google_redirect_uri", "github_redirect_uri", "microsoft_redirect_uri",
+    )
+    @classmethod
+    def _trimmed(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("metrics_allowed_networks")
+    @classmethod
+    def _valid_networks(cls, value: str) -> str:
+        for network in (n.strip() for n in value.split(",")):
+            if network:
+                try:
+                    ipaddress.ip_network(network, strict=False)
+                except ValueError:
+                    raise ValueError("METRICS_ALLOWED_NETWORKS must be a comma separated list of addresses or networks") from None
+        return value
+
+    # a provider sends the sign-in code to its redirect address, so outside development that address must be on https and
+    # never on this machine: a plain http address puts the code on the network in clear and a localhost one sends it to
+    # whatever runs on the browser's own machine. An unset client id switches the provider off, so its address is not judged
+    @model_validator(mode="after")
+    def _refuse_unsafe_redirects(self) -> "Settings":
+        if self.is_development:
+            return self
+        for provider in ("google", "github", "microsoft"):
+            if not getattr(self, f"{provider}_client_id"):
+                continue
+            problem = redirect_uri_problem(getattr(self, f"{provider}_redirect_uri"))
+            if problem:
+                raise ValueError(f"{provider.upper()}_REDIRECT_URI {problem} outside development")
+        return self
 
     # refuse to start with an empty signing key anywhere. Outside development also refuse
     # one that is short or looks like a placeholder or one of the public test keys: every

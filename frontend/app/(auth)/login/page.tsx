@@ -73,6 +73,8 @@ function LoginForm() {
         // a provider sign-in that proves it is you again (deleting an account) comes back to the page that asked
         router.replace(safeNextPath(takeReturn()) ?? destination);
       }).catch(() => {
+        // a return address left behind would send the next provider sign-in in this tab to that page
+        takeReturn();
         setFinishing(false);
         setError('Sign-in did not finish. Try again.');
       });

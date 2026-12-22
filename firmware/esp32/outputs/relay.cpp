@@ -4,6 +4,7 @@
 
 #include "../config.h"
 #include "relay.h"
+#include "relay_logic.h"
 
 // store the pin numbers in an array indexed by RelayChannel so triggerRelay
 // can use the enum directly as an array index - no switch/case needed.
@@ -14,7 +15,8 @@ static const uint8_t RELAY_PINS[4] = {
     RELAY_CH4_PIN
 };
 
-// the commanded state, kept so a warm reset can put the relays back.
+// the commanded state, for relayStateMask. plain RAM that initRelay clears, so it does not
+// survive a reset: the hub core restores the relays after a warm reset from its saved state.
 static uint8_t s_mask = 0;
 
 // what is known about each relay beyond its command, plus the rail meter that can show it
@@ -32,7 +34,7 @@ static RailReading readRail() {
 static bool s_gpio14Allowed = false;
 
 static bool pinAllowed(uint8_t pin) {
-    return pin != 14 || s_gpio14Allowed;
+    return relayPinAllowed(pin, s_gpio14Allowed);
 }
 
 void initRelay() {
@@ -110,7 +112,8 @@ uint8_t relayUnconfirmedMask() {
 }
 
 void relayRestore(uint8_t mask) {
+    uint8_t plan = relayRestorePlan(mask, RELAY_PINS, s_gpio14Allowed);
     for (uint8_t i = 0; i < 4; i++) {
-        if (mask & (1u << i)) triggerRelay((RelayChannel)i, true);
+        if (plan & (1u << i)) triggerRelay((RelayChannel)i, true);
     }
 }

@@ -133,18 +133,19 @@ pub fn mode_of(path: &Path) -> io::Result<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
-    fn temp(name: &str) -> std::path::PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("phaemos-edge-fs-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        dir
+    /// a folder path (not created) inside a folder of the test's own, which goes when the value is
+    /// dropped.
+    fn temp(name: &str) -> Scratch {
+        Scratch::new("fs", name, "d")
     }
 
     #[test]
     #[cfg(unix)]
     fn new_folder_is_0700_and_files_0600() {
-        let dir = temp("modes").join("a").join("b");
+        let base = temp("modes");
+        let dir = base.join("a").join("b");
         ensure_private_dir(&dir).unwrap();
         assert_eq!(mode_of(&dir).unwrap(), 0o700);
         let file = dir.join("f");

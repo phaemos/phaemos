@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -17,6 +18,24 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 
 // IsUUID reports whether text looks like an id.
 func IsUUID(text string) bool { return uuidPattern.MatchString(text) }
+
+// errEmptyID refuses an empty id, which would send a request to the list route or to a path with a
+// doubled slash. The Python client refuses it too.
+var errEmptyID = errors.New("an id must not be empty")
+
+// segment makes an id safe as one path segment. url.PathEscape escapes a slash and a question mark but
+// leaves "." and "..", which a proxy or server resolves as a step up the path, so a segment of only dots
+// has its dots escaped too.
+func segment(id string) (string, error) {
+	if id == "" {
+		return "", errEmptyID
+	}
+	escaped := url.PathEscape(id)
+	if strings.Trim(escaped, ".") == "" {
+		return strings.ReplaceAll(escaped, ".", "%2E"), nil
+	}
+	return escaped, nil
+}
 
 func (c *Client) get(ctx context.Context, path string, q url.Values) (*Response, error) {
 	return c.Do(ctx, Request{Method: http.MethodGet, Path: path, Query: q})
@@ -136,7 +155,11 @@ func (e *ErrNoMachine) Error() string {
 // names to suggest.
 func (c *Client) ResolveDevice(ctx context.Context, ref string) (Device, json.RawMessage, error) {
 	if IsUUID(ref) {
-		resp, err := c.get(ctx, "/api/v1/devices/"+ref, nil)
+		seg, err := segment(ref)
+		if err != nil {
+			return Device{}, nil, err
+		}
+		resp, err := c.get(ctx, "/api/v1/devices/"+seg, nil)
 		if err != nil {
 			return Device{}, nil, err
 		}
@@ -207,7 +230,11 @@ func (c *Client) ListAlerts(ctx context.Context, f AlertFilter, limit int) (*Lis
 
 // GetAlertRaw reads one alert by id.
 func (c *Client) GetAlertRaw(ctx context.Context, id string) ([]byte, error) {
-	resp, err := c.get(ctx, "/api/v1/alerts/"+url.PathEscape(id), nil)
+	seg, err := segment(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.get(ctx, "/api/v1/alerts/"+seg, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -241,7 +268,11 @@ func (c *Client) CreateWindow(ctx context.Context, label string, start, end time
 
 // EndWindow ends a maintenance window now by moving its end to the given time. Repeating it is safe.
 func (c *Client) EndWindow(ctx context.Context, id string, now time.Time) ([]byte, error) {
-	resp, err := c.Do(ctx, Request{Method: http.MethodPatch, Path: "/api/v1/maintenance-windows/" + url.PathEscape(id), Body: map[string]any{"end_at": now.UTC().Format(time.RFC3339)}, Idempotent: true})
+	seg, err := segment(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Do(ctx, Request{Method: http.MethodPatch, Path: "/api/v1/maintenance-windows/" + seg, Body: map[string]any{"end_at": now.UTC().Format(time.RFC3339)}, Idempotent: true})
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +282,11 @@ func (c *Client) EndWindow(ctx context.Context, id string, now time.Time) ([]byt
 // AcceptCounter accepts a new (boot, seq) counter for a device whose flash was wiped. It needs the admin
 // scope. Repeating it is safe: it forgets the last pair and the next post sets the new start.
 func (c *Client) AcceptCounter(ctx context.Context, deviceID string) ([]byte, error) {
-	resp, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/api/v1/devices/" + url.PathEscape(deviceID) + "/accept-counter", Idempotent: true})
+	seg, err := segment(deviceID)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/api/v1/devices/" + seg + "/accept-counter", Idempotent: true})
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +331,11 @@ func (c *Client) ServerInfo(ctx context.Context) (ServerInfo, error) {
 // ResolveAlert marks an alert resolved (POST: an action is a POST and the PATCH form is a deprecated alias). Repeating it is safe: an alert that is already resolved stays
 // resolved, so it is retried after a network failure.
 func (c *Client) ResolveAlert(ctx context.Context, id string) ([]byte, error) {
-	resp, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/api/v1/alerts/" + url.PathEscape(id) + "/resolve", Idempotent: true})
+	seg, err := segment(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Do(ctx, Request{Method: http.MethodPost, Path: "/api/v1/alerts/" + seg + "/resolve", Idempotent: true})
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +378,11 @@ func (c *Client) ListTicketsFor(ctx context.Context, f TicketFilter, limit int) 
 
 // GetTicketRaw reads one ticket.
 func (c *Client) GetTicketRaw(ctx context.Context, id string) ([]byte, error) {
-	resp, err := c.get(ctx, "/api/v1/tickets/"+url.PathEscape(id), nil)
+	seg, err := segment(id)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.get(ctx, "/api/v1/tickets/"+seg, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +391,11 @@ func (c *Client) GetTicketRaw(ctx context.Context, id string) ([]byte, error) {
 
 // LatestReadingRaw reads a machine's newest reading.
 func (c *Client) LatestReadingRaw(ctx context.Context, deviceID string) ([]byte, error) {
-	resp, err := c.get(ctx, "/api/v1/telemetry/"+deviceID+"/latest", nil)
+	seg, err := segment(deviceID)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.get(ctx, "/api/v1/telemetry/"+seg+"/latest", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -368,6 +415,10 @@ type ReadingsOptions struct {
 // Readings reads one page of raw readings, newest first. The route sends no total, on purpose. A full page
 // carries the cursor of its last row in next: send it back as Before until a page comes back short.
 func (c *Client) Readings(ctx context.Context, deviceID string, o ReadingsOptions) (rows []json.RawMessage, next string, err error) {
+	seg, err := segment(deviceID)
+	if err != nil {
+		return nil, "", err
+	}
 	q := url.Values{}
 	if o.Limit > 0 {
 		q.Set("limit", fmt.Sprint(o.Limit))
@@ -383,7 +434,7 @@ func (c *Client) Readings(ctx context.Context, deviceID string, o ReadingsOption
 	if !o.To.IsZero() {
 		q.Set("to", o.To.UTC().Format(time.RFC3339Nano))
 	}
-	resp, err := c.get(ctx, "/api/v1/telemetry/"+deviceID, q)
+	resp, err := c.get(ctx, "/api/v1/telemetry/"+seg, q)
 	if err != nil {
 		return nil, "", err
 	}

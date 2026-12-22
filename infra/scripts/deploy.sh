@@ -120,6 +120,18 @@ else
 fi
 release_commit="$(git_in_repo rev-parse HEAD 2> /dev/null || echo unknown)"
 echo "release: ${release_tag:-unsigned first install} at commit ${release_commit}"
+# the API reports this version at / and /status (the compose file passes it on). It is the tag
+# that verified. A first install skips that check, so it takes a version-shaped tag at HEAD if
+# there is one: the label is for people reading /status and decides nothing
+version_tag="${release_tag}"
+if [ -z "${version_tag}" ]; then
+    version_tag="$(git_in_repo tag --points-at HEAD 2> /dev/null | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+fi
+RELEASE_VERSION="unreleased"
+if [[ "${version_tag}" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+    RELEASE_VERSION="${BASH_REMATCH[1]}"
+fi
+export RELEASE_VERSION
 
 echo "== pre-flight"
 secret_key="$(env_value SECRET_KEY)"
@@ -257,7 +269,10 @@ else
     bash "${REPO_DIR}/infra/scripts/check-nginx.sh"
 fi
 
-# old images pile up after every rebuild and a 25 GB disk is not large
-docker image prune -f > /dev/null
+# old images pile up after every rebuild and a 25 GB disk is not large. The prune is machine
+# wide, so the local rehearsal (rehearse-deploy.sh), which runs on a shared computer, turns it off
+if [ "${DEPLOY_PRUNE_IMAGES:-yes}" != "no" ]; then
+    docker image prune -f > /dev/null
+fi
 
 echo "deployed: ${release_tag:-unsigned first install} at commit ${release_commit}"

@@ -8,29 +8,48 @@
 ## What it does
 
 0. `phaemos-edge --help` and `phaemos-edge --version` work. An option may be written `--name value` or `--name=value`.
-1. A reader thread takes readings as JSON lines on standard input, for example from a node's serial port. A line
-   longer than 64 KiB is skipped without being held in memory (`--max-line-bytes` changes the cap). Reading never
-   waits for the network, because a forwarding pass is cut short after about two seconds and the loop then comes
-   back to the input queue. An unread pipe fills and a serial bridge behind it loses bytes, so this matters.
+1. A reader thread takes readings as JSON lines on standard input, for example from a serial bridge or a serial port
+   that carries them. No node in this repository writes that format itself. A line
+   longer than 65,280 bytes is skipped without being held in memory (`--max-line-bytes` lowers the cap, which can be
+   1 to 65,280: the proxy in front of the API takes a single post of at most 64 KiB and the stamp needs room).
+   Stamping writes a reading out again, so a reading can grow past that limit: a number in an unusual form (`1e15`
+   becomes `1000000000000000.0`) and a byte that is not UTF-8 (replaced by the three bytes of `U+FFFD`) both grow.
+   If it is then sent on its own it is refused (413) and set aside in the rejected file.
+   Reading never waits for the network, because a forwarding pass is cut short after about two seconds and the loop
+   then comes back to the input queue. An unread pipe fills and a serial bridge behind it loses bytes, so this matters.
+
+   If a read of the input fails with an error (for example `EIO` from a serial device the gateway reads itself, as
+   in `phaemos-edge --url ... < /dev/ttyUSB0`) the error is logged, the spool is still forwarded and the gateway ends
+   with exit code 1. An error is never taken for the end of the input. Behind a pipe
+   (`cat /dev/ttyUSB0 | phaemos-edge ...`) the program in front gets the error and the gateway only sees its input
+   end, so it ends as it does at any end of input (exit code 0 when nothing is left). A device that is unplugged
+   often reads as a plain end of input even when it is read directly. The gateway never reopens the port, so run it
+   under a service manager that starts it again whatever the exit code (`Restart=always` in a systemd unit).
 2. Checks each line is a real reading (a JSON object with a `device_id`) and skips anything else.
 3. Stamps it with the gateway's own `boot` and `seq` and the time it was seen as `observed_at` (see below), appends it to a spool file on disk and syncs it
    before doing anything else.
 4. Forwards spooled readings to the API in order, whenever a reading arrives or a second passes with readings
-   waiting. When the server has a batch route (`POST /api/v1/telemetry/batch`, up to 100 readings) they go in batches and each reading is judged on its own result. When it answers 404 the gateway sends them one at a time for the rest of the run. A batch refused as a whole is retried one reading at a time, so a bad reading is found and set aside on its own. What happens next depends on the reply:
+   waiting. When the server has a batch route (`POST /api/v1/telemetry/batch`, up to 100 readings and at most 500,000 bytes of body, under the API's limit of 600,000) they go in batches and each reading is judged on its own result. When it answers 404 or 405 the gateway sends them one at a time for the rest of the run. A batch refused as a whole is retried one reading at a time, so a bad reading is found and set aside on its own. What happens next depends on the reply:
 
 | Reply | What the gateway does |
 |---|---|
-| 2xx (a 200 `duplicate` too) | The reading is delivered and leaves the spool |
+| 2xx (a 200 `duplicate` too) | The reading is delivered and leaves the spool, but only when the body is the API's answer. A 2xx with any other body (a proxy or captive portal page, a body cut short) proves nothing: a batch is then sent one reading at a time for the rest of the pass, starting at once with no wait after the page. A single post is kept and retried with backoff. Resending is safe: a repeat carries the same pair, so the API answers it as a duplicate (200) when it is the last pair accepted or as stale (409) when it is older and never stores it twice |
 | 400, 413 or 422 | The API says the reading itself is bad. It moves to `<spool>.rejected` with the status and the time and forwarding carries on. After three in a row the pass stops, the gateway backs off and the rest is kept |
-| 409 | The API already has this reading or something newer. The reading leaves the spool and is counted as stale, never as rejected data. More than 100 in a row (after a crash at most 50 can legitimately repeat) stop the pass and the rest is kept for a long wait: the gateway's counter is behind, so check the state folder was not wiped and the clock was not set back, then ask an admin to accept a new counter |
+| 409 | The API already has this reading or something newer. The reading leaves the spool and is counted as stale, never as rejected data. A run of 150 in a row stops forwarding and the rest is kept for a long wait: 5 minutes after the first stop, doubling with each stop up to an hour until a reading is delivered (stored or a duplicate). The run is counted across passes and only a reading delivered or refused as bad ends it. After each stop the run starts again, so while the counter stays behind and the input keeps coming each stop drops up to 150 readings as stale. A crash makes the gateway send at most 149 readings again (see below) and the API answers all but the newest of them 409, so a run that long means the gateway's counter is behind: check the state folder was not wiped and the clock was not set back, then ask an admin to accept a new counter. A 409 for a reading that may have been sent before (loaded behind a damaged spool header or a damaged cursor) is not counted (see below) |
 | 401 or 403 | The key was refused. Nothing is rejected, because every reading would be. The spool is kept and the gateway waits 5 minutes, doubling up to an hour |
 | 429 | Waits for `Retry-After` (up to an hour, 60 seconds if it is missing) |
 | Any other 4xx, 408, 5xx or no reply | Keeps the reading and retries with backoff (1, 2, 4 seconds and so on, capped at one minute). A `Retry-After` longer than that is obeyed. A 404 or 405 says something is wrong with the address or a proxy and nothing about the reading, so nothing is thrown away |
-| 3xx | Kept and retried. Redirects are never followed, so a redirect (a 307 from `http://` to `https://` for example) blocks forwarding until the address is fixed. The log says so: check `--api-url` |
+| 3xx | Kept and retried. Redirects are never followed, so a redirect (a 307 from `http://` to `https://` for example) blocks forwarding until the address is fixed. The log says so: check `--url` |
 
-A crash, reboot or outage leaves the spool intact. Forwarding resumes where it stopped. The last few readings (at
-most 50) can be sent twice after a crash and are never lost. They carry the same pair as before, so the API
-answers them as duplicates or stale and does not refuse the post.
+A crash, reboot or outage leaves the spool intact. Forwarding resumes where it stopped. Some readings can be sent
+twice after a crash and are never lost: those answered since the cursor was last saved (fewer than 50) and the batch
+in flight, which the API may have stored while its answer was lost (up to 100). So at most 149. They carry the same
+pair as before, so the API answers the newest of them as a duplicate (200) and the older ones as stale (409). None
+is stored twice. That bound holds while the cursor can be saved. If it cannot (a full disk) or a power cut undoes the
+last save, more can come back and a run of 150 answers of 409 can then stop forwarding with the advice to accept a
+new counter. Do not accept one for that: free the disk and the run ends by itself after one or more waits (each
+stop logs the same advice again). A new counter accepted while readings sent again are still waiting makes the API
+store those readings a second time.
 
 ### The gateway's pair
 
@@ -59,6 +78,35 @@ with no real-time clock should have its clock set before the gateway starts (in 
 The rejected file rotates to `<spool>.rejected.old` at 4 MiB. The waiting readings are held in memory and the file
 is not reread on every pass. A small `<spool>.cursor` file records how far forwarding has got.
 
+A damaged line in the spool (bytes that are not UTF-8, no time stamp or not a reading) is never forwarded and never
+holds up the lines after it. When the spool is opened it is copied as it was to `<spool>.damaged` with the time and
+the reason (separated by tabs). The spool is then rewritten without it. One start copies at most 4 MiB there: the
+first damaged lines are kept (a single line longer than the room left is cut and the reason says so) and the rest
+are counted in a last line and in the log. That file rotates to `<spool>.damaged.old` at 4 MiB. If it cannot be
+written the gateway does not start, so nothing is lost. A line cut short by a crash in the middle of a write is cut
+off. A damaged header line is set aside the same way and the readings after it still load. Without the header the
+saved cursor cannot be matched to the file, so forwarding starts again from the first reading and readings already
+sent go again (answered as duplicates or 409). Up to 1 MiB of them can still be in the file. A cursor file that is
+there but cannot be read or does not point at the start of a record is handled the same way. Those readings are
+marked as possible resends and the spool is rewritten at once with their count in its header
+(`#phaemos-spool <generation> resend=<n>`), so the mark holds across restarts until they are through. Their 409
+answers are not counted in the run of the 409 row, so they do not stop forwarding. The cost: if the counter is
+behind as well, every reading loaded then is dropped as stale before forwarding stops. Do not accept a new counter
+while readings sent again after a damaged header or a crash are still waiting, even if forwarding stops with that
+advice: the API would store them a second time.
+
+### A full disk
+
+If a reading cannot be written to the spool (a full disk, a folder made read-only) the gateway keeps running. It
+keeps forwarding what is already spooled (which frees room) and tries again with the next reading. A reading that
+could not be spooled is lost: the fault is logged when it starts and when it clears, the closing line counts the
+readings lost and the gateway ends with exit code 1. A write that failed part way is cut off, so the next reading
+starts on a line of its own. If the rejected file or the cursor cannot be written, forwarding stops with the reading
+kept and tries again with the usual backoff (1 second doubling to a minute) instead of every second. Once enough has
+been forwarded the spool file is rewritten, which needs room for a copy. If that rewrite fails after a reading was
+written, the reading is safe and is not counted as lost: the fault is logged, forwarding backs off the same way and
+the rewrite is not tried again on every reading but after the same growing wait.
+
 Without `--spool` the files live in a private state folder: `STATE_DIRECTORY` (set by systemd), else
 `$XDG_STATE_HOME/phaemos`, else `$HOME/.local/state/phaemos`. Never the working directory. The folder is created
 with mode 0700 and the gateway refuses one that is a link, belongs to someone else or can be written by anyone
@@ -75,8 +123,9 @@ cat /dev/ttyUSB0 | ./target/release/phaemos-edge --url https://api.phaemos.com
 
 The key is never taken from the command line, because the process list shows it. `--api-key` is refused.
 It comes from `PHAEMOS_DEVICE_KEY` or from a file named with `--key-file` (or `PHAEMOS_DEVICE_KEY_FILE`). The address is `--url` or `PHAEMOS_URL`, the same names `phaemosctl` uses. The old names (`--api-url`, `--api-key-file`, `PHAEMOS_API_KEY` and `PHAEMOS_API_KEY_FILE`) still work and an old variable prints a one-line notice. The
-file must be readable by its owner only (`chmod 600`) and owned by the user running the gateway. The gateway
-refuses to start otherwise. It opens the file once and checks the open file, so it cannot be swapped between the
+file must be readable by its owner only (`chmod 600`), owned by the user running the gateway and at most 4,096
+bytes. Anything at that path that is not a regular file (a FIFO or a device) is refused before it is opened. The
+gateway refuses to start otherwise. It opens the file once and checks the open file, so it cannot be swapped between the
 check and the read. The key is never printed or written to a log. An environment variable can still be read by the
 same user and by root, so on a shared machine prefer the file under a service account.
 
@@ -100,12 +149,12 @@ a flag.
 
 ## Exit codes and the closing line
 
-When input ends the gateway prints one line on standard error with the counts (forwarded, already known to the API, set aside as bad, dropped over a cap, left in the spool and how many of those forwarded went in as backlog). It never ends quietly with readings left behind. The exit codes use the same meanings as `phaemosctl` where they apply:
+When input ends the gateway prints one line on standard error with the counts (forwarded, already known to the API, set aside as bad, dropped over a cap, not spooled because the write failed, set aside as damaged, left in the spool and how many of those forwarded went in as backlog). It never ends quietly with readings left behind. The exit codes use the same meanings as `phaemosctl` where they apply:
 
 | Code | Meaning |
 |---|---|
-| 0 | Nothing is left in the spool |
-| 1 | A failure: the spool or the counter could not be used |
+| 0 | Nothing is left in the spool, the input ended without a read error and no reading was lost to a failed write |
+| 1 | A failure on the gateway itself. The spool could not be opened or the boot counter could not be kept (the gateway stops at once). The input could not be read or a reading could not be spooled (both give 1 even with nothing left in the spool). The last forwarding pass could not write a spool file and readings are left (with nothing left the code is 0: what was not saved as forwarded is sent again at the next start and answered as a duplicate or 409) |
 | 2 | A usage error |
 | 3 | The server refused the key and readings are left |
 | 6 | The server refused the readings or the counter (409 or bad readings) and readings are left |
@@ -122,7 +171,7 @@ When input ends the gateway prints one line on standard error with the counts (f
 - 422 is a bad reading. It moves to the rejected file with the API's `code` (for example `invalid_reading`) and the pass carries on.
 - Anything else for one reading (a 5xx or an odd status) is not judged in the batch: that reading and the ones behind it stay queued and the next send of the front reading is a single post.
 
-A batch refused as a whole as bad or stale is retried one reading at a time. A batch 429 (`device_rate_limited`) stores nothing, so the gateway waits the `Retry-After` and sends the same batch again. The allowance is 1,200 readings a minute for one device, so after each batch the gateway waits long enough that a drain stays inside it (one reading every 50 ms, at most 6 s after one batch). A server with no batch route answers 404 and the gateway then sends one at a time for the rest of the run.
+A batch refused as a whole as bad, too large or stale is retried one reading at a time, as is a batch whose 2xx answer cannot be read. A batch 429 (`device_rate_limited`) stores nothing, so the gateway waits the `Retry-After` and sends the same batch again. The allowance is 1,200 readings a minute for one device, so once the API has answered a batch the gateway waits long enough that a drain stays inside it (one reading every 50 ms, at most 6 s after one batch). After a page in place of the answer it does not wait: the readings go one at a time at once. A server with no batch route answers 404 and the gateway then sends one at a time for the rest of the run.
 
 The rejected file has a line for each reading: the time, the status, the API's code (`-` when it sent none), the time the reading was spooled and the reading itself, separated by tabs.
 
@@ -132,12 +181,33 @@ The API honours `observed_at` up to seven days back and refuses an older one (`4
 
 ## What has and has not been tested
 
-`cargo build` and `cargo test` run clean (see the tests in each module). The HTTP client has tests against a local
+`cargo build` and `cargo test` run clean. Each module has its own tests. The HTTP client has tests against a local
 listener on 127.0.0.1 in plain HTTP: the key header and body, the status and `Retry-After`, a 4xx as a reply, a
-redirect not followed and no proxy used. A certificate cannot be trusted without a fixture, so certificate
-checking itself is not covered by an automated test. It has been tried by hand against a wrong name, an expired
-certificate, a certificate that is not yet valid and an untrusted issuer. Each was refused before any key was
-sent. No gateway has run against a real API or on real hardware.
+2xx that is not the API's answer or whose body is cut short, a redirect not followed and no proxy used.
+
+`tests/end_to_end.rs` starts the built binary and feeds it readings against a small API written in the test on
+127.0.0.1. It judges each reading by its pair as the API does and counts every reading sent to it again (answered
+as a duplicate or 409). That server answers slowly, cuts a body short, resets the connection, answers 413 (and
+refuses a batch body over 600,000 bytes as the API does), answers 5xx and then recovers, answers 200 with a page that
+is not the API's answer (to every post or to batches only) and stores the first readings of a batch before it drops
+the connection. The tests check that every reading arrives in order and none is lost across restarts, after the
+gateway is killed with a batch in flight and when the server fails part way through a batch or before it stores
+anything. They check that a clean restart sends nothing twice and that a kill sends no more again than the 149 above.
+A kill that leaves 110 readings to send again (109 of them answered 409) is not taken for a counter that is behind:
+one restart delivers the rest. A full batch answered with a page goes one reading at a time in the same pass: the
+run ends with every reading kept when those posts meet the page too. When only the batch route is broken everything
+is delivered. A counter that is behind stops forwarding after 150 answers of 409 counted across passes,
+with the rest kept (exit code 6). An input that cannot be read ends the run with exit code 1. These use plain HTTP
+with `--allow-insecure-http`.
+
+For TLS the same file checks two things. An `https://` address to a server that does not speak TLS never sends the
+key or a reading in plain text. A self-signed certificate (made with an RSA key by the `openssl` command line tool
+when the test runs, marked as a server certificate and not a certificate authority) is refused for its untrusted
+issuer before any request is sent: the log names `UnknownIssuer`. The gateway only trusts the
+built-in root list and there is no switch to add a certificate authority, so a successful TLS exchange and the other
+certificate checks (a wrong name, an expired certificate, one not yet valid) are not covered by an automated test.
+They have been tried by hand and each was refused before any key was sent. No gateway has run against a real API or
+on real hardware.
 
 ## Why Rust
 
@@ -149,6 +219,10 @@ The gateway runs unattended for months on small hardware. Rust gives a single 3 
 cargo test
 cargo clippy --all-targets -- -D warnings
 ```
+
+The certificate test needs the `openssl` command line tool on the path. Its settings come from a file the test
+writes, so the local defaults do not matter. It has been run with OpenSSL 3.6 and 4.1 and with LibreSSL 3.3 (the copy
+that comes with macOS).
 
 ## Licence
 

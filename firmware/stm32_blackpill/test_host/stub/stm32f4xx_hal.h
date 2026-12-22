@@ -1,7 +1,8 @@
 /**
- * stub of the parts of stm32f4xx_hal.h that uart_output.c uses, so the real
- * uart_output.c builds on a host compiler.  the test supplies the behaviour of
- * HAL_UART_Transmit_IT and HAL_UART_Receive_IT (see test_uart.c).
+ * stub of the parts of stm32f4xx_hal.h that uart_output.c and mpu6050_driver.c
+ * use, so the real files build on a host compiler.  the tests supply the
+ * behaviour of HAL_UART_Transmit_IT and HAL_UART_Receive_IT (see test_uart.c)
+ * and of HAL_I2C_Mem_Read and HAL_I2C_Mem_Write (see test_mpu6050.c).
  */
 
 #ifndef STUB_STM32F4XX_HAL_H
@@ -38,5 +39,15 @@ HAL_StatusTypeDef HAL_UART_Transmit_IT(UART_HandleTypeDef *huart, uint8_t *pData
 HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size);
 void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart);
 void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart);
+
+/* I2C, as far as mpu6050_driver.c uses it */
+#define I2C_MEMADD_SIZE_8BIT      0x00000001U
+
+typedef struct { int dummy; } I2C_HandleTypeDef;
+
+HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *hi2c, uint16_t DevAddress, uint16_t MemAddress,
+                                   uint16_t MemAddSize, uint8_t *pData, uint16_t Size, uint32_t Timeout);
+HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *hi2c, uint16_t DevAddress, uint16_t MemAddress,
+                                    uint16_t MemAddSize, uint8_t *pData, uint16_t Size, uint32_t Timeout);
 
 #endif /* STUB_STM32F4XX_HAL_H */

@@ -1,7 +1,9 @@
+import ipaddress
+import json
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from prometheus_fastapi_instrumentator import Instrumentator
 from app import errors
 from app.config import settings
@@ -108,8 +110,74 @@ app = FastAPI(
 app.state.limiter = limiter
 errors.install(app)
 
-# expose a /metrics endpoint that Prometheus scrapes for API performance data.
-Instrumentator().instrument(app).expose(app, include_in_schema=False)
+METRICS_PATH = "/metrics"
+# headers a proxy adds. A request that carries one came through a proxy and so from somewhere else, whatever its socket peer is.
+# Every x-forwarded- header counts, so a proxy that sets only X-Forwarded-Proto or X-Forwarded-Host is caught as well
+_FORWARDING_HEADERS = (b"x-real-ip", b"forwarded", b"via")
+_FORWARDING_PREFIX = b"x-forwarded-"
+
+
+def _came_through_a_proxy(headers) -> bool:
+    return any(name in _FORWARDING_HEADERS or name.startswith(_FORWARDING_PREFIX) for name, _ in headers or ())
+
+
+def metrics_caller_allowed(scope) -> bool:
+    """Whether this request may read /metrics: loopback or METRICS_ALLOWED_NETWORKS and never through a proxy.
+
+    The decision reads the socket peer and never X-Real-IP. Behind Nginx the peer is the proxy, which TRUSTED_PROXIES may well
+    list, so a check of the client address the rest of the app uses would let the whole internet in through the proxy. A
+    request Nginx passes on always carries X-Real-IP, so any forwarding header refuses it.
+    """
+    if _came_through_a_proxy(scope.get("headers")):
+        return False
+    client = scope.get("client")
+    try:
+        peer = ipaddress.ip_address((client[0] if client else "").split("%", 1)[0])
+    except ValueError:
+        return False
+    if peer.version == 6 and peer.ipv4_mapped is not None:
+        peer = peer.ipv4_mapped
+    if peer.is_loopback:
+        return True
+    return any(peer in network for network in settings.metrics_networks if network.version == peer.version)
+
+
+def _metrics_caller(request: Request) -> None:
+    # the check rides on the route itself, so every spelling of the path the router sends to the handler is checked (a newline
+    # after the name on an older router, a root path) and a refusal is the app's own 404, the same as a path that does not exist
+    if not metrics_caller_allowed(request.scope):
+        raise errors.ApiError(404, errors.Code.NOT_FOUND, "Not Found")
+
+
+# expose a /metrics endpoint that Prometheus scrapes for API performance data. _metrics_caller decides who may read it
+Instrumentator().instrument(app).expose(app, endpoint=METRICS_PATH, include_in_schema=False, dependencies=[Depends(_metrics_caller)])
+
+
+def path_has_control_character(path: str) -> bool:
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path)
+
+
+class ControlCharacterPathGuard:
+    """Refuses a path that holds a control character once decoded, before anything reads it.
+
+    No route has such a path. A %0A in the address decodes to a newline, which an older router matched as the end of a route
+    and which would start a line of its own in the request log, so it is refused first of all."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] in ("http", "websocket") and path_has_control_character(scope.get("path", "")):
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            body = json.dumps({"code": errors.Code.NOT_FOUND, "detail": "Not Found", "request_id": None}).encode()
+            await send({"type": "http.response.start", "status": 404,
+                        "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        await self.app(scope, receive, send)
+
 
 # restrict methods and headers explicitly rather than using ["*"] so the
 # CORS preflight cannot be used as a probe for unexpected endpoints.
@@ -130,6 +198,8 @@ app.add_middleware(NulGuard)
 app.add_middleware(SourceMiddleware)
 # the request id is made first of all, so every answer and every log line carries it
 app.add_middleware(RequestIdMiddleware)
+# outside even the request id, so a path with a control character never reaches the request log
+app.add_middleware(ControlCharacterPathGuard)
 
 # group route registration by domain to keep API boundaries clear.
 app.include_router(auth.router,      prefix="/api/v1/auth",        tags=["Auth"])

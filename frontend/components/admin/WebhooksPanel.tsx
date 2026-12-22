@@ -287,7 +287,7 @@ export default function WebhooksPanel() {
                         <div className="flex flex-wrap justify-end gap-2">
                           <Button size="small" variant="secondary" pending={testingId === wh.id} onClick={() => test(wh)} aria-label={`Send a test to ${wh.name}`}>Test</Button>
                           {formatOf(wh) === 'json' && (
-                            <Button size="small" variant="secondary" onClick={() => { setActionError(''); setActionRef(null); setAsking({ kind: 'rotate', wh }); }} aria-label={`Make a new signing secret for ${wh.name}`}>New secret</Button>
+                            <Button size="small" variant="secondary" onClick={() => { setActionError(''); setActionRef(null); setAsking({ kind: 'rotate', wh }); }} aria-label={`New secret for ${wh.name}`}>New secret</Button>
                           )}
                           <Button size="small" variant="secondary" onClick={() => setToDelete(wh)} aria-label={`Delete ${wh.name}`}>Delete</Button>
                         </div>

@@ -1,6 +1,6 @@
 """Python client and telemetry simulator for PHAEMOS."""
 
-from .api import ApiError, Page, PhaemosClient, ReplayRefused
+from .api import ApiError, BadReply, Page, PhaemosClient, ReplayRefused, ReplyTooLarge
 
-__all__ = ["ApiError", "Page", "PhaemosClient", "ReplayRefused"]
+__all__ = ["ApiError", "BadReply", "Page", "PhaemosClient", "ReplayRefused", "ReplyTooLarge"]
 __version__ = "2.8.0"

@@ -7,12 +7,12 @@ PHAEMOS has five layers: sensor nodes on the machines, an optional edge gateway 
 ```mermaid
 flowchart TB
     subgraph NODES["Sensor nodes"]
-        STM["STM32 Black Pill F411CEU6<br/>MPU6050 at 100 Hz<br/>CMSIS-DSP FFT, N = 128"]
+        STM["STM32 Black Pill F411CEU6<br/>MPU6050 at 100 Hz<br/>radix-2 FFT, N = 128"]
         NANO["Arduino Nano<br/>BME280, LDR, FC-28"]
         ESP["ESP32 DevKit hub<br/>11 sensors<br/>OLED, buzzer, RGB LED, relay"]
         PICO["Raspberry Pi Pico 2W<br/>BME280, LDR, OLED"]
         STM -- "UART, 115200 baud" --> ESP
-        NANO -- "serial CSV, 9600 baud" --> ESP
+        NANO -- "CRC-checked lines, 9600 baud" --> ESP
     end
 
     GW["phaemos-edge (Rust), optional<br/>spools on disk, forwards in order"]
@@ -38,7 +38,7 @@ flowchart TB
 
     ESP -- "POST every 5 s" --> INGEST
     PICO -- "POST over Wi-Fi, every 5 s" --> INGEST
-    NODES -. "JSON lines over serial" .-> GW
+    CLIENT -. "JSON lines on standard input" .-> GW
     GW -- "retries with backoff" --> INGEST
     CLIENT --> INGEST
     INGEST -- "reading and score" --> DB
@@ -54,11 +54,11 @@ The dashboard reads everything else through the REST API under `/api/v1`.
 | Node | Board | Sensors and outputs | Link |
 | --- | --- | --- | --- |
 | Hub | ESP32 DevKit V1 | BME280, MPU6050, INA219, MLX90614, VL53L0X, MQ-2, AS5600, MAX4466, DS18B20, LDR, FC-28. Outputs: OLED, buzzer, WS2812B RGB LED, relay | Merges the other two nodes' data and posts JSON to the API every 5 s |
-| Vibration | STM32 Black Pill F411CEU6 | MPU6050 sampled at 100 Hz, CMSIS-DSP `arm_rfft_fast_f32` FFT with N = 128 | UART to the hub at 115200 baud |
-| Auxiliary | Arduino Nano | BME280, LDR, FC-28 | Serial CSV to the hub at 9600 baud |
+| Vibration | STM32 Black Pill F411CEU6 | MPU6050 sampled at 100 Hz, a self-contained radix-2 FFT with N = 128 (`FFT_USE_CMSIS_DSP=0`; the CMSIS-DSP `arm_rfft_fast_f32` path is in the code but untested) | CRC-checked lines over UART to the hub at 115200 baud |
+| Auxiliary | Arduino Nano | BME280, LDR, FC-28 | `KEY:value` lines, each ending in a CRC-16 checksum, to the hub at 9600 baud |
 | Ambient | Raspberry Pi Pico 2W | BME280, LDR, OLED | Posts JSON to the API over Wi-Fi every 5 s |
 
-The Rust edge gateway is optional. It reads JSON lines on standard input (for example a node's serial port), appends each reading to a spool file and syncs it to disk, then forwards spooled readings in order. When the API is unreachable it keeps them and retries with backoff (1, 2, 4 seconds and so on, capped at one minute), so an outage or reboot loses nothing. Details are in [edge/README.md](https://github.com/phaemos/phaemos/blob/main/edge/README.md).
+The Rust edge gateway is optional. It takes readings as JSON lines on standard input, one JSON object with a `device_id` on each line. No node prints that format: the Nano and the Black Pill send checksummed `KEY:value` lines to the hub, which posts over HTTP itself like the Pico. In this repository the simulator prints it (`phaemos-sim --dry-run`). The gateway appends each reading to a spool file and syncs it to disk, then forwards spooled readings in order. When the API is unreachable it keeps them and retries with backoff (1, 2, 4 seconds and so on, capped at one minute), so a reboot loses nothing. An outage loses only the oldest readings and only once the spool reaches its caps (8 MiB or 7 days by default). Details are in [edge/README.md](https://github.com/phaemos/phaemos/blob/main/edge/README.md).
 
 ## Ingesting a reading
 

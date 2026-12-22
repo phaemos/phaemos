@@ -159,7 +159,7 @@ A health field outside these limits or malformed (a string where a number belong
 
 **Hub fields.** `diag` is an object of the hub's bench counters (post counters, bodies replaced, `bodyTooBig`, stack high-water marks, lowest free heap, largest free block): at most 16 keys, each a name of up to 24 letters, digits and underscores that starts with a letter, with a whole-number value from 0 to 4294967295. An entry that does not fit is dropped (the rest is kept) and `diag` is named in `quality.dropped_health`. The latest `diag` comes back in `health`. `board_mismatch` (true or false) says the firmware image was built for another board: while it is true the device has one monitoring alert, "<name>: the firmware image does not match this board" (`kind` `board_mismatch`), which resolves on the first health post that does not say so. `not_fitted` is a list of sensor keys the firmware was built without, posted once per boot: only keys in the sensor map are kept (an alias is stored under its name) and the last list is kept when a post leaves it out. A fault on such a key raises no alert and is shown as not fitted and the keys are returned apart from the admin's own list (see the device read).
 
-**Limits.** A device may post at most 60 times a minute (twice the 30 a minute of a node at its fastest interval of 2 seconds, so no healthy node meets it). Beyond that the answer is `429` with a `Retry-After` header in seconds, which firmware should treat as "slow down". A `node_type` longer than 20 characters or holding a control character is dropped (the row is scored by the general model) and named in `quality.dropped_values`. A number sent as a string gets the same range check as a number.
+**Limits.** The body is at most **64 kB**. Over that the API answers `413 body_too_large`. Behind Nginx, which sets the same limit, the answer is Nginx's `413 payload_too_large`. A device may post at most 60 times a minute (twice the 30 a minute of a node at its fastest interval of 2 seconds, so no healthy node meets it). Beyond that the answer is `429` with a `Retry-After` header in seconds, which firmware should treat as "slow down". A `node_type` longer than 20 characters or holding a control character is dropped (the row is scored by the general model) and named in `quality.dropped_values`. A number sent as a string gets the same range check as a number.
 
 **A model that cannot be used.** A reading is always stored. When the model file cannot be loaded or scoring fails, the reading is stored unscored and `quality.scoring_error` says why (for example `the model file could not be loaded (UnpicklingError)`). It is logged once and the no-scored-reading alert then says the model could not be used.
 
@@ -196,7 +196,7 @@ Up to 100 readings from one machine in one request, oldest first, with a result 
 
 **Auth:** `X-API-Key`, checked exactly as for a single post.
 
-**Request body:** `{"readings": [ <a reading as POST /telemetry takes it>, ... ]}`. One to 100 items. Each item may carry `observed_at`. The body is at most **600,000 bytes** (`413 body_too_large` over that). A front proxy must allow this route that much (a reading is at most about 5.5 kB and usually 1 kB, so 100 readings are about 100 kB and at most 550 kB).
+**Request body:** `{"readings": [ <a reading as POST /telemetry takes it>, ... ]}`. One to 100 items. Each item may carry `observed_at`. The body is at most **600,000 bytes**. Over that the API answers `413 body_too_large`. Behind Nginx, which sets the same limit, the answer is Nginx's `413 payload_too_large`. A front proxy must allow this route that much (a reading is at most about 5.5 kB and usually 1 kB, so 100 readings are about 100 kB and at most 550 kB).
 
 **Answer:** `200` whenever the request itself is acceptable, with the answer for every reading in order:
 
@@ -1463,7 +1463,7 @@ Every value each field can take:
 
 ### GET /
 
-Liveness for a container health check: `{"status": "ok", "service": "PHAEMOS API", "version": "2.5.0", "api_version": "v1"}`. `version` is the release (the `RELEASE_VERSION` the deploy sets) and `api_version` is the path prefix. Neither names the environment.
+The service banner: `{"status": "ok", "service": "PHAEMOS API", "version": "2.5.0", "api_version": "v1"}`. Container health checks use `/livez` (below). `version` is the release (the `RELEASE_VERSION` the deploy sets) and `api_version` is the path prefix. Neither names the environment.
 
 ### GET /livez and GET /readyz
 

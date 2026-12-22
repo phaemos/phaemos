@@ -45,6 +45,18 @@ The backend fits a 1 GB Basic droplet, about $6 a month at the time of writing. 
 
 Memory plan for the 1 GB droplet (about 960 MiB usable). In steady state the container limits add up to 704 MiB: the database 256, Redis 64 and the API 384. That leaves about 256 MiB for the kernel, Docker, Nginx, SSH and fail2ban. During a deploy the one-shot schema job (256 MiB) runs while the old API still serves, so for a minute or two the ceilings total 960 MiB, which is the whole machine. They are ceilings and not reservations and a table-creating job uses far less than its ceiling, but the margin is gone and the 2 GB swap file added by `harden.sh` carries it. If the machine is also busy or the stack grows, take the 2 GB droplet (about twice the price) instead. Logs are rotated at 10 MB with 3 copies per container, so they cannot fill the 25 GB disk.
 
+### Rehearse on your own computer first
+
+`infra/scripts/rehearse-deploy.sh` runs this guide's deploy on a computer with Docker, openssl, curl, git and bash 4 or later, before any account exists. macOS ships bash 3.2, so on a Mac install a newer one first (`brew install bash`) and run the script with it. It copies the checkout to a temporary folder, makes throwaway secrets, runs `deploy.sh` as a first install under the Compose project `phaemos-rehearsal` (the migrations go through `migrate.sh` as on the droplet) and puts the repository's Nginx site in front in a container with a self-signed certificate. It then checks over TLS that `/status` is operational, `/metrics` is refused, an unknown host name gets no answer, the security headers are sent, the body limits answer 413 and plain HTTP redirects. It also sends 40 overlapping requests to `/livez` and to `/status`, because a fault in the rate limiter's store only shows when requests overlap. It removes everything it made at the end, also when a check fails, then asks Docker what is left and fails if anything is:
+
+```bash
+bash infra/scripts/rehearse-deploy.sh
+```
+
+It uses the ports 127.0.0.1:8000 (the API, as on the droplet), 8443 and 8480 (Nginx). `REHEARSAL_HTTPS_PORT` and `REHEARSAL_HTTP_PORT` move the last two. It never reads `backend/.env`. `REHEARSAL_KEEP=yes` leaves the stack up to look at and `bash infra/scripts/rehearse-deploy.sh --down` removes it later. A full run refuses to start while anything of the `phaemos-rehearsal` project exists, so it never removes a kept stack. `--static` checks only the compose file and `nginx -t`, starts no stack and leaves a kept one alone.
+
+What it cannot prove: the droplet's own Nginx and Ubuntu packages, Certbot, `harden.sh`, `ufw`, a real certificate and DNS. Those are checked on the droplet itself (Sections 3, 4 and 9), by `infra/scripts/check-dns.sh` (Section 8) and by `infra/scripts/post-launch-check.sh` (Section 13).
+
 ---
 
 ## Section 1: Create the droplet
@@ -233,11 +245,11 @@ Contact messages, invitations and alert emails go through Resend. Critical alert
 8. In the Brevo account, check the authorised IP setting for API keys. If it is on, the droplet's public address must be on the list or Brevo will refuse the call.
 9. In the Brevo account, check whether the destination countries need a registered sender name. Some countries do. A text can be dropped or relabelled without it.
 10. Set `BREVO_API_KEY` and `BREVO_SMS_SENDER` (11 letters or digits at most. A numeric name may have up to 15 digits. No spaces. Default `PHAEMOS`) in the API environment.
-11. Give the device owner a phone number in E.164 form (for example `+447700900000`) on their profile. The profile refuses any other format. Critical alerts text the owner of the device.
+11. Give the device owner a phone number in E.164 form (for example `+447700900000`) on their profile. The profile refuses any other format. Critical alerts text the owner of the device and only once the owner has confirmed the number: **Profile** -> **Send code**, then the code from the text and **Confirm number**. A machine with no owner sends no text.
 12. Run `infra/scripts/deploy.sh` again so the API reads the new values.
 13. Confirm the API runs as production (the `pc exec -T backend python -c ...` command in Section 7 prints `production False`) before testing the form. Any value other than `development` makes the contact form answer 503 when Resend is not set up.
 
-Once the dashboard is live, try each of these once.
+Once the dashboard is live, send one alert through both channels: breach a critical rule on a machine whose owner has confirmed a number and expect an email at each address in `ALERT_EMAIL_TO` and a text to the owner.
 
 Repeats and limits, so a stuck rule cannot use up the quotas:
 
@@ -265,15 +277,17 @@ DEPLOY_FIRST_INSTALL=yes DEPLOY_SKIP_NGINX_CHECK=yes bash infra/scripts/deploy.s
 
 1. Unless the override is set, checks the checkout is exactly at a tag, that no tracked file has changed, that there is no untracked file and no ignored file where the build or the migrations look (an untracked `backend/migrations/999_x.sql` would run as the database owner), that the tag object carries the name of the ref (an old signed tag cannot be filed under a new name) and that its **SSH** signature verifies against the keys in the file named by `DEPLOY_ALLOWED_SIGNERS` (default `~/.config/phaemos/allowed_signers`). A PGP signature is refused, because git would check it against the deploy user's keyring and not against that file. It refuses anything else and prints the tag and the commit it is deploying.
 2. Checks `backend/.env` without printing it: a secret key of 32 characters or more, the three passwords and that the API's database user differs from the owner.
-3. Starts the database alone and makes or refreshes the API's database login (`infra/scripts/db-role.sh`). This is idempotent, so it is the same step on a first install and on a droplet that already runs.
-4. Builds the image, then asks the owner's login whether the schema already exists. On a **database that already holds a schema** the numbered SQL files in `backend/migrations/` are applied first, as the owner, one file at a time in order and each stopping at its first error. The one-shot `schema` job then creates any table the new models need, **as the owner**. The API's own login has no right to create tables, so first-start table creation lives in that job and nowhere else. On a **first install** the job runs first and the migrations follow, once. The new code selects columns that an older database lacks, so in both cases everything is in before the API starts and the API's compose entry waits for the job to finish. The tables belong to the owner and the role's default privileges give the API read and write on them as soon as they exist.
+3. Starts the database alone and asks the owner's login whether the schema already exists (a first install with `DEPLOY_FIRST_INSTALL=yes` is refused here when it does). It then makes or refreshes the API's database login (`infra/scripts/db-role.sh`). This is idempotent, so it is the same step on a first install and on a droplet that already runs.
+4. Builds the image. On a **database that already holds a schema** the numbered SQL files in `backend/migrations/` are applied first, as the owner, one file at a time in order and each stopping at its first error. The one-shot `schema` job then creates any table the new models need, **as the owner**. The API's own login has no right to create tables, so first-start table creation lives in that job and nowhere else. On a **first install** the job runs first and the migrations follow, once. The new code selects columns that an older database lacks, so in both cases everything is in before the API starts and the API's compose entry waits for the job to finish. The tables belong to the owner and the role's default privileges give the API read and write on them as soon as they exist.
 5. Starts the database, Redis and the API with `docker compose up -d --wait`. Redis starts with its password. The API signs in as the limited role.
 6. Checks the role again (`db-role.sh --check`): it must not be a superuser, must read and write every table and must own nothing.
-7. Waits for `http://127.0.0.1:8000/status` to answer `operational` and asks the API container whether it runs as production (it reads the same settings the API read: the API no longer names its environment to a stranger). Then it checks that a request through the published port is attributed to the caller's own address, so the API believes the proxy's `X-Real-IP` and the rate limits tell visitors apart.
+7. Waits for `http://127.0.0.1:8000/status` to answer `operational` and stops if it reports that the anomaly model file cannot be loaded. It asks the API container whether it runs as production (it reads the same settings the API read: the API no longer names its environment to a stranger). Then it checks that a request through the published port is attributed to the caller's own address, so the API believes the proxy's `X-Real-IP` and the rate limits tell visitors apart.
 8. Runs `infra/scripts/check-nginx.sh`. It compares the installed site file and the text Nginx has loaded, with `infra/nginx/api.phaemos.com.conf` byte for byte and fails loudly on any difference. A grep for the limits, HSTS and the handshake refusal is a second test on the whole running configuration.
 9. Removes old images and prints `deployed: <tag> at commit <hash>`.
 
-It prints no secret and is safe to run again. The equivalent plain command is `docker compose --env-file backend/.env -f infra/docker-compose.prod.yml up -d`. The `--env-file` matters: without it the checks for missing values cannot see `backend/.env`. A shorthand for the rest of this guide:
+The tag's version (without the `v`) is passed to the API as `RELEASE_VERSION`, so `/` and `/status` report the release that is running. `restore.sh` passes the same version, read from the version tag that is checked out. Any other start of the API (a plain `up`, the `pc` alias below) reports `unreleased` until the next `deploy.sh` run, unless you set the variable yourself as shown below. The API container's health check calls `/livez`, which answers once the process serves requests. The database and Redis have their own checks and `/status` reports both.
+
+It prints no secret and is safe to run again. Starting the stack by hand without the checks above is `RELEASE_VERSION=X.Y.Z docker compose --env-file backend/.env -f infra/docker-compose.prod.yml up -d`, with the version of the tag that is checked out. Without `RELEASE_VERSION` the API reports `unreleased`. The `--env-file` matters: without it the checks for missing values cannot see `backend/.env`. A shorthand for the rest of this guide:
 
 ```bash
 alias pc='docker compose --env-file backend/.env -f infra/docker-compose.prod.yml'
@@ -315,14 +329,14 @@ docker pull redis:7-alpine
 docker image inspect redis:7-alpine --format '{{index .RepoDigests 0}}'
 ```
 
-Put each printed `name@sha256:...` after the tag in `infra/docker-compose.prod.yml` (for example `postgres:19@sha256:...`), try it on a copy of the stack, then release it as a signed tag. `docker buildx imagetools inspect postgres:15` prints the current digest without pulling. Do this every month or after a security notice, because a pinned image no longer picks up fixes by itself.
+Put each printed `name@sha256:...` after the tag in `infra/docker-compose.prod.yml` (for example `postgres:19@sha256:...`), try it on a copy of the stack, then release it as a signed tag. `docker buildx imagetools inspect postgres:19` prints the current digest without pulling. Do this every month or after a security notice, because a pinned image no longer picks up fixes by itself.
 
 ### How the schema is created and changed
 
 The API has no Alembic setup in use. It does two things:
 
 - It creates any table the models define that is missing (`Base.metadata.create_all`, through `create_tables()` in `app/db.py`). Importing the app does **not** do this any more: the API calls it at start only in development and in production the one-shot `schema` job runs it as the database owner (the API's own login may not create tables). The job imports `app.main` so every model is registered and then calls `create_all` itself, so it does not depend on the app doing it. It does not alter an existing table and it does not create everything: the audit log table and some indexes come only from the SQL files.
-- The SQL files in `backend/migrations/` add those and the columns an older database lacks. `deploy.sh` and `make migrate` both run `infra/scripts/migrate.sh`. It applies each file **once**, in order and records it in the table `schema_migrations` (file name, a hash of the file, when). Some files change data (020 resolves open alerts, 028 and 029 collapse duplicates), so running every file on every deploy was not safe. A file that fails is not recorded and stops the deploy. A file that was applied and has since been **edited** stops the deploy with a clear message: an applied migration must not be edited, so the change goes in a new numbered file. If you have read the difference and the edit is harmless, `bash infra/scripts/migrate.sh --rehash FILE` records the new hash without running the file. A database that has tables and no record (only a developer's database can) has every file run once and recorded. The API's own login cannot read or change the record.
+- The SQL files in `backend/migrations/` add those and the columns an older database lacks. `deploy.sh` and `make migrate` both run `infra/scripts/migrate.sh`. It applies each file **once**, in order and records it in the table `schema_migrations` (file name, a hash of the file, when). Some files change data (020 resolves open alerts, 028 and 029 collapse duplicates), so running every file on every deploy was not safe. A file that fails is not recorded and stops the deploy. A file that was applied and has since been **edited** stops the deploy with a clear message: an applied migration must not be edited, so the change goes in a new numbered file. If you have read the difference and the edit is harmless, `bash infra/scripts/migrate.sh --rehash FILE` records the new hash without running the file. A database that has tables and no record has every file run once and recorded. That happens on every first install, because the schema job has just made the tables (`migrate.sh` then prints a NOTE saying so). It also happens on a developer's database from before the record existed. The API's own login cannot read or change the record.
 
 A new column on an existing table therefore needs a new numbered file in `backend/migrations/` together with the model change. A file that adds a column must be safe while the old code runs, which means a nullable column or one with a default. Migrations 012 and 015 set `lock_timeout` to three seconds, so one that cannot get its lock fails the deploy instead of queueing behind a long read and running `deploy.sh` again retries it. Migration 014 builds an index with `CONCURRENTLY` and is applied outside a transaction.
 
@@ -365,7 +379,7 @@ Check the API before Nginx is involved:
 curl http://localhost:8000/
 ```
 
-Expected: `{"status":"ok","service":"PHAEMOS API","version":"1.0.0"}`. The root does not name the environment, on purpose: it tells a stranger which controls are relaxed.
+Expected: `{"status":"ok","service":"PHAEMOS API","version":"X.Y.Z","api_version":"v1"}`, where `version` is the release tag `deploy.sh` deployed without its `v` (`unreleased` when the checkout is at no release tag). The root does not name the environment, on purpose: it tells a stranger which controls are relaxed.
 
 ```bash
 curl http://localhost:8000/status
@@ -389,11 +403,25 @@ Add these records in your DNS provider (Cloudflare or DigitalOcean DNS):
 
 | Name | Type | Value | Notes |
 | --- | --- | --- | --- |
-| `@` | A | Vercel's address | Root domain: Vercel handles this via its own records |
-| `api` | A | `YOUR_DROPLET_IP` | Points to the droplet |
-| `dashboard` | CNAME | `cname.vercel-dns.com` | The dashboard: the same Vercel project as the site (Section 11) |
-| `docs` | CNAME | `cname.vercel-dns.com` | Vercel docs project |
-| `status` | CNAME | `<from the status page service>` | Status page (Section 13) |
+| `@` | A | The address Vercel shows for `phaemos.com` | The site project (Section 11). Vercel lists the exact value under **Project Settings** -> **Domains** once the domain is added. Copy it from there rather than from any guide, because Vercel can change it |
+| `www` | CNAME | `cname.vercel-dns.com` (or the target Vercel shows) | The same project. Vercel redirects it to the apex (Section 11, step 7) |
+| `api` | A | `YOUR_DROPLET_IP` | The droplet. **DNS only** in Cloudflare (below). No `AAAA` record: Nginx opens no IPv6 listener (Section 9) |
+| `docs` | CNAME | `cname.vercel-dns.com` (or the target Vercel shows) | The documentation project (Section 12) |
+| `status` | CNAME | The target the status page service gives | Status page (Section 13) |
+| `dashboard` | CNAME | `cname.vercel-dns.com` (or the target Vercel shows) | **Optional.** Needed only when the dashboard has its own address, which is split mode: `NEXT_PUBLIC_APP_URL=https://dashboard.phaemos.com` and `NEXT_PUBLIC_SITE_URL=https://phaemos.com` in Vercel (Section 11). We recommend split mode for production, because it keeps the access token away from the scripts on the public pages. With one address for everything, leave `NEXT_PUBLIC_APP_URL` unset and create no `dashboard` record: a record that points at nothing in use is a takeover risk |
+
+Vercel now sometimes gives each project its own CNAME target in place of `cname.vercel-dns.com`, so `docs` (its own project) can have a different target from `www` and `dashboard` (the site's project). Use whatever each project's **Domains** page shows. Vercel shows each target once your project and its domain are added.
+
+Once the records are in, check them from any computer. The script only reads DNS and prints one pass or fail line per record:
+
+```bash
+bash infra/scripts/check-dns.sh --droplet-ip YOUR_DROPLET_IP --vercel-ip VERCEL_APEX_ADDRESS \
+  --vercel-cname SITE_TARGET --docs-cname DOCS_TARGET --status-cname STATUS_TARGET --dashboard
+```
+
+`--docs-cname` can be left out when both projects show the same target. Leave out `--dashboard` without split mode: the check then fails if a `dashboard` record exists. Add `--resolver 1.1.1.1` to ask a public resolver rather than your own, which may still hold an old answer. A lookup that gets no answer or a `SERVFAIL` fails its line, so a broken resolver never passes as a correct zone. It exits 1 when a record is wrong and 2 when it is called wrongly.
+
+Every row must be **DNS only** for the check to pass, not just `api`. A Cloudflare-proxied record answers with Cloudflare's addresses: a proxied `api` fails because they are not the droplet's. A proxied CNAME row fails because it answers with addresses and no CNAME. Cloudflare turns the proxy on by default when it imports a domain, so check each row.
 
 If the DNS provider is Cloudflare, keep the `api` record on **DNS only** (grey cloud) permanently. A proxied record would make every visitor reach the API from a Cloudflare address, so all visitors would share one address for rate limits.
 
@@ -495,7 +523,7 @@ Then, as the deploy user, deploy from a signed tag as in Section 6. That run che
 
 ## Section 10: Create the first admin and register a machine
 
-The dashboard has no sign-up page and no page for adding a machine. The first admin comes from a command on the droplet and a machine is registered through the API. Passwords need at least eight characters with an uppercase letter and a digit.
+The dashboard has no sign-up page. The first admin comes from a command on the droplet. A machine can then be added on the **Machines** page with **Add a machine**, which shows its API key once. Step 3 below does the same through the API. Passwords need at least eight characters with an uppercase letter and a digit.
 
 Registration is closed in production. `POST /api/v1/auth/register` answers `403` and a first sign-in with Google, GitHub or Microsoft is refused for an address with no account, because a self-made account is a viewer and a viewer reads every machine. People join through an invitation from an admin. To open registration on purpose, set `REGISTRATION_OPEN=true` in `backend/.env`.
 
@@ -579,6 +607,8 @@ Any hosted uptime service that can watch an HTTPS address and publish a status p
 2. Give the status page a custom domain such as `status.phaemos.com` and add the `CNAME` record the service gives you.
 3. Turn on incident notifications for the people who run the stack.
 
+Once every service is live, run `infra/scripts/post-launch-check.sh` with your own addresses (`--help` lists them). It checks what can be checked without a person and changes nothing.
+
 ---
 
 ## Section 14: Backups and restore
@@ -647,7 +677,7 @@ It decrypts the file and checks it ends in a complete dump before it touches any
 
 ### Test a restore every month
 
-A backup that has never been restored is a hope. Once a month, on your own computer or a spare droplet and **not on production**, bring up a copy of the stack, fetch the newest backup (from the off-server copy, which tests that too), restore it with your private key and check that you can sign in, that the machines and their latest readings are there and that `/status` is `operational`. Write the date and the result in the checklist's monthly line. Take the copy down afterwards and delete the decrypted data.
+A backup that has never been restored is a hope. Once a month, on your own computer or a spare droplet and **not on production**, bring up a copy of the stack, fetch the newest backup (from the off-server copy, which tests that too), restore it with your private key and check that you can sign in, that the machines and their latest readings are there and that `/status` is `operational`. Write down the date and the result, so the next restore test has something to compare with. Take the copy down afterwards and delete the decrypted data.
 
 ---
 
@@ -665,7 +695,7 @@ bash infra/scripts/deploy.sh
 > [!IMPORTANT]
 > Moving from 2.7.0 or earlier to 2.8.0 needs the steps in [Move the database to PostgreSQL 19](#move-the-database-to-postgresql-19-once-for-280) first.
 
-Deploy a signed release tag only (Section 6). `deploy.sh` refuses anything else. It makes sure the API's database login exists, runs the schema job and applies any new file in `backend/migrations/` first, then rebuilds the image, restarts what changed and checks `/status`, the environment and the running Nginx configuration. Take a backup first when the release carries a migration. A kernel update is applied by unattended upgrades but only takes effect after a reboot: when `/var/run/reboot-required` exists, run `sudo reboot` at a quiet time. The stack comes back on its own because every container restarts unless stopped.
+Deploy a signed release tag only (Section 6). `deploy.sh` refuses anything else. It makes sure the API's database login exists, runs the schema job and applies any new file in `backend/migrations/` first, then rebuilds the image, restarts what changed and checks `/status`, the environment and the running Nginx configuration. Take a backup first when the release carries a migration. A kernel update is applied by unattended upgrades but only takes effect after a reboot: when `/var/run/reboot-required` exists, run `sudo systemctl reboot` at a quiet time (the narrow sudo rule allows that form only). The stack comes back on its own because every container restarts unless stopped.
 
 ### Run the API as an unprivileged user (once, on an existing droplet)
 
@@ -797,7 +827,7 @@ git checkout <tag>
 bash infra/scripts/deploy.sh
 ```
 
-Use a signed tag as the target (`git checkout vX.Y.Z`): `deploy.sh` refuses an unsigned commit. Return to the branch afterwards with `git checkout main`. If the data itself is damaged, restore the latest backup as in Section 14 with `restore.sh`.
+Use a signed tag as the target and verify it first as in Section 6: `deploy.sh` refuses an unsigned commit. Stay on the tag afterwards (Section 2: never check out `main` on a droplet). The next deploy checks out the next verified tag. If the data itself is damaged, restore the latest backup as in Section 14 with `restore.sh`.
 
 ### Frontend / docs
 

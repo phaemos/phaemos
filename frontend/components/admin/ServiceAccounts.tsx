@@ -157,7 +157,7 @@ export default function ServiceAccounts({ accounts, people, onChanged }: { accou
                       {isActive(a) ? 'Active' : 'Deactivated'}
                     </p>
                   </div>
-                  <Button variant="secondary" size="small" aria-expanded={open === a.id} aria-label={`${open === a.id ? 'Hide' : 'Show'} actions for the service account ${a.name ?? ''}`} onClick={() => { setOpen(open === a.id ? null : a.id); setTokenErrors({}); }}>
+                  <Button variant="secondary" size="small" aria-expanded={open === a.id} aria-label={`${open === a.id ? 'Hide actions for' : 'Manage'} the service account ${a.name ?? ''}`} onClick={() => { setOpen(open === a.id ? null : a.id); setTokenErrors({}); }}>
                     {open === a.id ? 'Hide' : 'Manage'}
                   </Button>
                 </div>

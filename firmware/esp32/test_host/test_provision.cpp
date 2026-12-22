@@ -6,6 +6,7 @@
 //   c++ -std=c++17 -Wall -Wextra -I.. test_provision.cpp ../comms/provision.cpp ../comms/cred_record.cpp ../comms/http_parse.cpp -o "${TMPDIR:-/tmp}/test_provision" && "${TMPDIR:-/tmp}/test_provision"
 //   c++ -std=c++17 -g -fsanitize=address,undefined -fno-sanitize-recover=all -Wall -Wextra -I.. test_provision.cpp ../comms/provision.cpp ../comms/cred_record.cpp ../comms/http_parse.cpp -o "${TMPDIR:-/tmp}/test_provision_san" && "${TMPDIR:-/tmp}/test_provision_san"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -141,6 +142,103 @@ static void testBadValueKeepsOld() {
     CHECK(send(&f, "SSID First", false) == PR_OK);
     CHECK(send(&f, "SSID " + std::string(40, 'x'), false) == PR_BAD_VALUE);
     CHECK(std::strcmp(f.ssid, "First") == 0 && (f.have & 1));
+}
+
+// an address longer than its field is refused whole. the host and path limits alone let 172 characters
+// through (more with a zero-padded port) and the field holds PROV_URL_MAX: the copy would run on into
+// the id stored after it
+static void testUrlFitsItsField() {
+    const std::string host(63, 'a');
+    const std::string longest = "https://" + host + ":65535/" + std::string(81, 'p');
+    CHECK(longest.size() == PROV_URL_MAX);
+    const std::string over[] = {
+        longest + "p",                                                // one past the field
+        "https://" + host + ":65535/" + std::string(94, 'p'),         // host, port and path each at its limit
+        "https://h:" + std::string(150, '0') + "443/x",               // a zero-padded port
+    };
+    ProvFields f;
+    provInit(&f);
+    CHECK(send(&f, "ID hub-01", false) == PR_OK);
+    CHECK(send(&f, "URL https://api.example.org/x", false) == PR_OK);
+    for (const std::string& url : over) {
+        CHECK(url.size() > PROV_URL_MAX);
+        for (int plain = 0; plain < 2; plain++) {
+            std::string reply;
+            CHECK(send(&f, "URL " + url, plain != 0, &reply) == PR_BAD_VALUE);
+            CHECK(reply.find("159") != std::string::npos);
+            // the old address and the id after it are untouched
+            CHECK(std::strcmp(f.url, "https://api.example.org/x") == 0);
+            CHECK(std::strcmp(f.id, "hub-01") == 0);
+        }
+    }
+    CHECK(send(&f, "URL " + longest, false) == PR_OK);
+    CHECK(std::strcmp(f.url, longest.c_str()) == 0 && std::strcmp(f.id, "hub-01") == 0);
+}
+
+// SHOW through the sketch's own reply buffer: with the network name, the id and the address at
+// their longest the network name, the id and whether the password and the key are set all show and
+// only the address is cut. the longest head (118 characters) comes with the password and the key
+// not yet sent, which is what a hub shows part way through provisioning
+static void testShowFitsTheSketchBuffer() {
+    const std::string ssid(PROV_SSID_MAX, 's');
+    const std::string id(PROV_ID_MAX, 'i');
+    const std::string longest = "https://" + std::string(63, 'a') + ":65535/" + std::string(81, 'p');
+    CHECK(longest.size() == PROV_URL_MAX);
+    size_t longestHead = 0;
+    for (int secrets = 0; secrets < 4; secrets++) {
+        const bool pass = (secrets & 1) != 0;
+        const bool key = (secrets & 2) != 0;
+        for (int urlLen : { 11, 42, 85, PROV_URL_MAX }) {
+            ProvFields f;
+            provInit(&f);
+            CHECK(send(&f, "SSID " + ssid, false) == PR_OK);
+            if (pass) CHECK(send(&f, std::string("PASS ") + PASS, false) == PR_OK);
+            CHECK(send(&f, "ID " + id, false) == PR_OK);
+            if (key) CHECK(send(&f, std::string("KEY ") + KEY, false) == PR_OK);
+            const std::string url = urlLen == PROV_URL_MAX ? longest : "https://h/" + std::string(urlLen - 10, 'p');
+            CHECK(send(&f, "URL " + url, false) == PR_OK);
+            char r[PROV_REPLY_BYTES];
+            CHECK(provLine(&f, "SHOW", false, r, sizeof r) == PR_INFO);
+            const std::string reply = r;
+            const std::string head = "SSID " + ssid + " | PASS " + (pass ? "set" : "not set") + " | ID " + id +
+                                     " | KEY " + (key ? "set" : "not set") + " | URL ";
+            longestHead = std::max(longestHead, head.size());
+            CHECK(reply.compare(0, head.size(), head) == 0);
+            // what is left of the buffer holds the start of the address
+            const std::string rest = reply.substr(std::min(head.size(), reply.size()));
+            CHECK(url.compare(0, rest.size(), rest) == 0);
+            CHECK(rest.size() == std::min(url.size(), (size_t)PROV_REPLY_BYTES - 1 - head.size()));
+        }
+    }
+    // the case the comments in provision.cpp and provision.h promise fits was the one sent
+    CHECK(longestHead == 118);
+}
+
+// SHOW with each mix of fields set: every field reports from its own bit, so a value never sent
+// always reads "not set". SAVE's refusal sends the user to SHOW to find what is missing
+static void testShowSaysWhatIsMissing() {
+    const char* ssid = "Workshop";
+    const char* url = "https://api.example.org/x";
+    const char* id = "hub-01";
+    for (int have = 0; have < 32; have++) {
+        ProvFields f;
+        provInit(&f);
+        if (have & 1) CHECK(send(&f, std::string("SSID ") + ssid, false) == PR_OK);
+        if (have & 2) CHECK(send(&f, std::string("PASS ") + PASS, false) == PR_OK);
+        if (have & 4) CHECK(send(&f, std::string("URL ") + url, false) == PR_OK);
+        if (have & 8) CHECK(send(&f, std::string("ID ") + id, false) == PR_OK);
+        if (have & 16) CHECK(send(&f, std::string("KEY ") + KEY, false) == PR_OK);
+        CHECK(f.have == have);
+        std::string reply;
+        CHECK(send(&f, "SHOW", false, &reply) == PR_INFO);
+        const std::string want = std::string("SSID ") + ((have & 1) ? ssid : "not set") +
+                                 " | PASS " + ((have & 2) ? "set" : "not set") +
+                                 " | ID " + ((have & 8) ? id : "not set") +
+                                 " | KEY " + ((have & 16) ? "set" : "not set") +
+                                 " | URL " + ((have & 4) ? url : "not set");
+        CHECK(reply == want);
+        if (reply != want) std::printf("  have %d: got \"%s\"\n", have, reply.c_str());
+    }
 }
 
 static void testSaveNeedsAllFive() {
@@ -352,6 +450,9 @@ int main() {
     testCrLfAndSpaces();
     testValueChecks();
     testBadValueKeepsOld();
+    testUrlFitsItsField();
+    testShowFitsTheSketchBuffer();
+    testShowSaysWhatIsMissing();
     testSaveNeedsAllFive();
     testValidate();
     testRandom();

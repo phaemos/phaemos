@@ -54,8 +54,10 @@ LDR_PIN       = 26
 TELEMETRY_INTERVAL = 5
 
 # ---- time limits ---------------------------------------------------------
-# the RP2040 watchdog counts at most about 8.3 s (8388 ms in MicroPython), so
-# 8000 ms is the largest round figure that is valid. No single blocking call
+# MicroPython's rp2 port refuses a machine.WDT timeout above WDT_TIMEOUT_MAX in
+# ports/rp2/machine_wdt.c: 16777 ms on the RP2350 from release 1.29, 8388 ms on
+# the RP2040 and on every rp2 board before that. 8000 ms is valid on all of
+# them, so this node never depends on the higher limit. No single blocking call
 # may take longer than that without the watchdog being fed in between.
 WDT_TIMEOUT_MS = 8000
 # one socket operation (connect, handshake step, send or read) gives up after

@@ -1,7 +1,5 @@
 import { PHASE_PRODUCTION_BUILD } from 'next/constants.js';
 
-const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
-
 // a production build bakes the API's address into the browser bundle. With none set it would point every visitor's browser at
 // http://localhost:8000 and over http the sign-in and every reading would cross the network in clear. So a production build
 // stops unless the address is https. A local production build for testing can say it means it with ALLOW_INSECURE_API_URL=1.
@@ -17,13 +15,15 @@ export function checkApiUrl(value, phase, allow) {
 
 /** @type {(phase: string) => import('next').NextConfig} */
 const nextConfig = (phase) => {
-  checkApiUrl(process.env.NEXT_PUBLIC_API_URL, phase, process.env.ALLOW_INSECURE_API_URL);
+  // read once, so the address that is checked is the address baked into the bundle
+  const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+  checkApiUrl(apiUrl, phase, process.env.ALLOW_INSECURE_API_URL);
   return {
     output: 'standalone',
     // the framework's name is not for visitors to read
     poweredByHeader: false,
     env: {
-      NEXT_PUBLIC_API_URL: apiUrl,
+      NEXT_PUBLIC_API_URL: apiUrl || 'http://localhost:8000',
       // Vercel sets VERCEL=1 while it builds. Vercel Web Analytics only exists there: its script is served by Vercel, so anywhere else
       // /_vercel/insights/script.js is a 404 and every page logs two console errors. The layout mounts the package only when this is 1.
       NEXT_PUBLIC_ON_VERCEL: process.env.VERCEL ? '1' : '',

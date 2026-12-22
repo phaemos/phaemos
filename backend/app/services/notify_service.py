@@ -56,7 +56,8 @@ def send_email_alert(subject: str, body: str) -> bool:
     if not recipients:
         return False  # no alert address configured, skip silently
     try:
-        return email_service.send_email(recipients, subject, body)
+        # automated mail comes from the no-reply sender, so a reply goes to support as on the account emails
+        return email_service.send_email(recipients, subject, body, reply_to="support@phaemos.com")
     except Exception as exc:
         # a failed alert email must never break telemetry ingest.
         logger.warning("Email notification failed (%s)", type(exc).__name__)

@@ -347,6 +347,22 @@ def test_a_stolen_token_cannot_use_the_owners_provider_sign_in(client, db):
     assert client.post("/api/v1/auth/2fa/enable", headers=owner).status_code == 200
 
 
+def test_the_two_step_qr_code_is_a_square_png(client, db):
+    # the QR code is drawn without Pillow, so pin that it is still a whole square PNG the dashboard can show
+    import base64
+
+    import png
+
+    user = _user(db, "qr@test.com")
+    res = client.post("/api/v1/auth/2fa/enable", headers=_headers(user), json={"password": PASSWORD})
+    assert res.status_code == 200, res.text
+    raw = base64.b64decode(res.json()["qr_code"])
+    assert raw.startswith(b"\x89PNG\r\n\x1a\n")
+    width, height, rows, _ = png.Reader(bytes=raw).read()
+    assert width == height and width > 21 * 10
+    assert len(list(rows)) == height
+
+
 def test_two_step_enrolment_needs_the_password(client, db):
     user = _user(db, "t1@test.com")
     none = client.post("/api/v1/auth/2fa/enable", headers=_headers(user))

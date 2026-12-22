@@ -19,6 +19,8 @@ make dev
 
 `make dev` starts PostgreSQL, Redis and the backend in Docker, then runs the dashboard with `npm run dev`.
 
+The API creates its tables when it starts and the SQL migrations in `backend/migrations/` add the rest, the audit log among them. So `make dev` waits until the API answers, then applies every migration it has not recorded yet (`infra/scripts/migrate.sh dev`, the script `make migrate` runs) and only then starts the dashboard. A later run applies only new files. If the API does not answer within two minutes or a migration fails, `make dev` stops before the dashboard with a message that the migrations were not applied. The containers stay up: read `docker compose logs db backend`, fix the cause and run `make migrate` or `make dev` again. If the `db` container has stopped because it holds an older PostgreSQL's files, the API log shows only a connection error: see [Move a development database to PostgreSQL 19](#move-a-development-database-to-postgresql-19).
+
 | Service | Address |
 | --- | --- |
 | Dashboard | `http://localhost:3000` |
@@ -29,7 +31,9 @@ make dev
 > `docker compose down -v` deletes the database volume along with the containers. Plain `docker compose down` and `docker compose stop` keep your data. After a wipe, `make migrate` and `make seed` rebuild it.
 
 Without Make, `docker compose up --build` starts the whole stack. The root `docker-compose.yml` includes
-`infra/docker-compose.yml`, so it works from the repository root.
+`infra/docker-compose.yml`, so it works from the repository root. That path applies no migrations: once the API
+answers, run `bash infra/scripts/migrate.sh dev` from another terminal. Until then each audit entry is dropped with a
+warning in the API log.
 
 The dashboard image is built from the repository root and the development compose file passes `LEGAL_PLACEHOLDERS=allow` to it, so a legal page that still holds a placeholder does not stop `docker compose up --build`. A production image is built without that value and stops while a placeholder is open: `docker build -f frontend/Dockerfile -t phaemos-frontend .`. Set `LEGAL_PLACEHOLDERS=fail` in your shell to make the compose build strict as well.
 

@@ -1,25 +1,33 @@
 #!/usr/bin/env python3
-"""Checks the built documentation site in Chromium and writes a report.
+"""Checks the built documentation site and writes a report.
 
-Run it after `mkdocs build -d <site>`; docs/README.md has the exact commands. It serves the built folder on a local port above
-24000 and makes no request to any other origin. It reports, in both themes:
+Run it after `mkdocs build -d <site>`; docs/README.md has the exact commands. Two checks read the built files and
+need no browser, so they run first and CI runs them alone with --no-browser:
+
+  the search index the build wrote must hold entries and find a known word (SEARCH_TERM),
+  no numbered list step may have been folded into the paragraph above it (KNOWN_FOLDED_STEPS).
+
+The rest needs Chromium through Playwright. It serves the built folder on a local port above 24000, makes no request
+to any other origin and reports, in both themes:
 
   contrast of every text style, text under 13 px, target sizes, focus rings on every tab stop of four pages,
   sideways scroll at 320, 390, 768 and 1440 px wide at 100 and 200 per cent text, requests to other origins,
   hover and search states, the architecture diagrams, reduced motion, reading with scripts off and the theme switch.
 
-It also saves screenshots. The exit code is 1 when any check fails.
+It also saves screenshots. The exit code is 1 when any check fails. A browser that cannot start is a failure too
+and the report is still written with what the first two checks found.
 """
 import argparse
 import functools
 import glob
+import html
 import http.server
 import json
 import os
 import re
 import threading
 
-from playwright.sync_api import sync_playwright
+# Playwright is imported in main(), after the checks that need no browser, so those run where it is not installed
 
 PORT = 26731
 PAGES = {  # name: path. The four screenshot pages come first
@@ -291,28 +299,164 @@ def find_chromium():
     return sorted(hits)[-1] if hits else None
 
 
+# a word that several pages use and that a reader would search for. The index must find it
+SEARCH_TERM = "telemetry"
+
+# pages that still hold list steps folded into a paragraph and how many each has. Their sources belong to other
+# parts of the repository and are fixed there, with a blank line before each step. A page named here may not gain
+# any and a page not named here may hold none. Take a page out once it is clean
+KNOWN_FOLDED_STEPS = {"deployment/index.html": 2, "releases/index.html": 9}
+
+
+def index_words(entry, separator):
+    """The words of one index entry as the search box sees them.
+
+    The theme's search strips the markup, splits the text on the index's own separator and trims punctuation from
+    both ends of each piece. So `/telemetry/batch` is one word and a search for `telemetry` does not find it.
+    """
+    text = html.unescape(re.sub(r"<[^>]+>", " ", f"{entry.get('title') or ''} {entry.get('text') or ''}"))
+    return {re.sub(r"^\W+|\W+$", "", piece or "").lower() for piece in re.split(separator, text)}
+
+
+def check_search_index(site, term=SEARCH_TERM):
+    """Reads the search index the build wrote and returns (lines, failures).
+
+    The live site searches this file in the browser, so an empty or missing index means a search box that never
+    finds anything. An index of the wrong shape is a failure like any other, never a crash that loses the report.
+    """
+    lines, failures = ["## Search index\n"], []
+
+    def done(problem=None):
+        if problem:
+            failures.append(problem)
+        return lines + [f"FAIL {m}" for m in failures] + [""], failures
+
+    path = os.path.join(site, "search", "search_index.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            index = json.load(f)
+    except (OSError, ValueError) as e:
+        return done(f"the search index {path} is missing or unreadable: {type(e).__name__}")
+    docs = index.get("docs") if isinstance(index, dict) else None
+    if not isinstance(docs, list) or not all(isinstance(d, dict) for d in docs):
+        return done(f"the search index {path} is not an object with a list of entries under 'docs'")
+    if not docs:
+        return done("the search index has no entries")
+    config = index.get("config")
+    separator = config.get("separator") if isinstance(config, dict) else None
+    try:
+        re.compile(separator)
+    except (re.error, TypeError):
+        separator = r"[\s\-]+"  # the search plugin's default
+
+    def page(entry):
+        return str(entry.get("location") or "").split("#")[0]
+
+    hits = sorted({page(d) for d in docs if term.lower() in index_words(d, separator)})
+    lines.append(f"- {len(docs)} entries over {len({page(d) for d in docs})} pages")
+    lines.append(f"- '{term}' stands as a word of its own on {len(hits)} pages: {', '.join(h or 'home' for h in hits[:5])}")
+    return done(None if hits else f"the search index does not find '{term}'")
+
+
+def check_list_steps(site, known=None):
+    """Finds numbered list steps that the build folded into the paragraph above them. Returns (lines, failures).
+
+    Python-Markdown needs a blank line between a paragraph inside a list item and the next item. Without one the
+    next step is printed as running text (`... 4. Do this. 5. Save.`), while the same source still shows a list on
+    the code host. The strict build and markdownlint both pass such a page, so the built pages are read here.
+    """
+    known = KNOWN_FOLDED_STEPS if known is None else known
+    lines, failures = ["## List steps\n"], []
+    pages = sorted(glob.glob(os.path.join(site, "**", "index.html"), recursive=True))
+    counts = {}
+    for path in pages:
+        name = os.path.relpath(path, site).replace(os.sep, "/")
+        try:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+        except (OSError, ValueError) as e:
+            failures.append(f"could not read {name}: {type(e).__name__}")
+            continue
+        folded = [
+            html.unescape(re.sub(r"<[^>]+>", "", line)).strip()[:60]
+            for paragraph in re.findall(r"<p(?:\s[^>]*)?>(.*?)</p>", text, flags=re.DOTALL)
+            for line in paragraph.split("\n")[1:]
+            if re.match(r"\s*\d+\.\s+\S", line)
+        ]
+        counts[name] = len(folded)
+        allowed = known.get(name, 0)
+        if len(folded) > allowed:
+            failures.append(f"{name} has {len(folded)} list steps folded into a paragraph ({allowed} known). Put a blank line before each in the source: " + " | ".join(folded[:6]))
+        elif folded:
+            lines.append(f"- {name}: {len(folded)} folded steps, known and still to fix in the page's source")
+    for name in sorted(known):
+        if counts.get(name, 0) < known[name]:
+            lines.append(f"- {name} now has {counts.get(name, 0)} folded steps where KNOWN_FOLDED_STEPS allows {known[name]}: lower or remove its entry")
+    if not pages:
+        failures.append(f"no built page was found in {site}")
+    lines.append(f"- {len(pages)} pages read, {sum(counts.values())} folded steps in all")
+    lines.extend(f"FAIL {m}" for m in failures)
+    lines.append("")
+    return lines, failures
+
+
+def write_report(out, lines, failures):
+    """Writes the report and the list of failures, prints the report and returns the exit code."""
+    summary = ["# Documentation site check\n", f"Result: {'PASS' if not failures else 'FAIL (' + str(len(failures)) + ' findings)'}\n"]
+    report = "\n".join(summary + lines)
+    with open(os.path.join(out, "check-report.md"), "w", encoding="utf-8") as f:
+        f.write(report)
+    with open(os.path.join(out, "check-failures.json"), "w", encoding="utf-8") as f:
+        json.dump(failures, f, indent=1)
+    print(report)
+    return 1 if failures else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--site", required=True, help="the built site folder")
     ap.add_argument("--out", required=True, help="where the report and the screenshots go")
     ap.add_argument("--allow-placeholders", action="store_true", help="do not fail on an unfilled {{NAME}} in the built pages (a scratch build only)")
-    ap.add_argument("--only", default="", help="run only the checks whose title holds this text")
+    ap.add_argument("--only", default="", help="run only the browser checks whose title holds this text")
     ap.add_argument("--no-shots", action="store_true", help="skip the screenshots")
+    ap.add_argument("--no-browser", action="store_true", help="run only the checks that read the built files (the search index and the list steps). Needs neither Playwright nor Chromium")
     args = ap.parse_args()
-    os.makedirs(os.path.join(args.out, "screenshots"), exist_ok=True)
-    srv = serve(args.site)
-    base = f"http://127.0.0.1:{PORT}/"
-    all_pages = sorted(os.path.relpath(p, args.site) for p in glob.glob(os.path.join(args.site, "**/index.html"), recursive=True))
+    os.makedirs(args.out, exist_ok=True)
     lines, failures = [], []
-    foreign = set()
 
     def fail(msg):
         failures.append(msg)
         lines.append(f"FAIL {msg}")
 
+    for check in (check_search_index, check_list_steps):
+        check_lines, check_failures = check(args.site)
+        lines.extend(check_lines)
+        failures.extend(check_failures)
+    if args.no_browser:
+        lines.append("The browser checks were not run (--no-browser).\n")
+        raise SystemExit(write_report(args.out, lines, failures))
+
+    # a browser that cannot start is a finding like any other, so the report above is never lost to it
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        fail("Playwright is not installed, so no browser check ran. Install requirements-docs-check.txt or pass --no-browser")
+        raise SystemExit(write_report(args.out, lines, failures)) from None
+
+    os.makedirs(os.path.join(args.out, "screenshots"), exist_ok=True)
+    srv = serve(args.site)
+    base = f"http://127.0.0.1:{PORT}/"
+    all_pages = sorted(os.path.relpath(p, args.site) for p in glob.glob(os.path.join(args.site, "**/index.html"), recursive=True))
+    foreign = set()
+
     with sync_playwright() as pw:
         exe = find_chromium()
-        browser = pw.chromium.launch(executable_path=exe) if exe else pw.chromium.launch()
+        try:
+            browser = pw.chromium.launch(executable_path=exe) if exe else pw.chromium.launch()
+        except Exception as e:  # noqa: BLE001
+            fail(f"Chromium could not start, so no browser check ran: {type(e).__name__}: {str(e).splitlines()[0][:160] if str(e) else ''}")
+            srv.shutdown()
+            raise SystemExit(write_report(args.out, lines, failures)) from None
 
         def new_context(theme, width=1440, **kw):
             ctx = browser.new_context(viewport={"width": width, "height": 900}, color_scheme=theme, **kw)
@@ -982,11 +1126,12 @@ def main():
             pg = ctx.new_page()
             load(pg, PAGES["home"])
             pg.locator("input.md-search__input").first.click()
-            search_for(pg, "alert")
+            # the same word the index check looked for, typed into the real search box
+            search_for(pg, SEARCH_TERM)
             hits = pg.locator(".md-search-result__item").count()
-            lines.append(f"- search for 'alert': {hits} results")
+            lines.append(f"- search for '{SEARCH_TERM}': {hits} results")
             if hits == 0:
-                fail("search returned nothing")
+                fail(f"the search box returned nothing for '{SEARCH_TERM}'")
             ctx.close()
             lines.append(f"- requests to any other origin across the whole run: {len(foreign)}")
             for u in sorted(foreign)[:10]:
@@ -1036,15 +1181,7 @@ def main():
             section("Screenshots", screenshots)
         browser.close()
     srv.shutdown()
-
-    summary = ["# Documentation site check\n", f"Result: {'PASS' if not failures else 'FAIL (' + str(len(failures)) + ' findings)'}\n"]
-    report = "\n".join(summary + lines)
-    with open(os.path.join(args.out, "check-report.md"), "w") as f:
-        f.write(report)
-    with open(os.path.join(args.out, "check-failures.json"), "w") as f:
-        json.dump(failures, f, indent=1)
-    print(report)
-    raise SystemExit(1 if failures else 0)
+    raise SystemExit(write_report(args.out, lines, failures))
 
 
 if __name__ == "__main__":

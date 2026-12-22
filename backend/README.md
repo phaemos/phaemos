@@ -53,11 +53,19 @@ The access log is off because the live readings socket carries its token in the 
 | `DATABASE_URL` | Yes | PostgreSQL connection string - `postgresql://user:pass@host:5432/db` |
 | `REDIS_URL` | Yes | Redis connection string - `redis://localhost:6379` |
 | `SECRET_KEY` | Yes | HS256 signing key for JWT tokens. Never empty. Outside development the API refuses to start with fewer than 32 characters or a value containing `change`, `placeholder`, `example`, `secret` or `test`. Rotate it to invalidate all sessions |
-| `ALGORITHM` | No | JWT algorithm, default `HS256` |
+| `ALGORITHM` | No | JWT algorithm. Only `HS256` is accepted and any other value stops the start |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | No | Access token lifetime in minutes, default `15` |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Production compose only | Create the database and build the API's `DATABASE_URL` in `infra/docker-compose.prod.yml`. The API itself never reads them |
-| `TRUSTED_PROXIES` | No | Addresses allowed to set `X-Real-IP`. The production compose file sets the Docker gateway |
+| `TRUSTED_PROXIES` | No | The proxy address `X-Real-IP` is believed from. Empty by default, so forwarded headers are ignored. The production compose file sets the Docker gateway |
 | `ALLOWED_ORIGINS` | No | Comma-separated CORS origins, default `http://localhost:3000` |
+| `METRICS_ALLOWED_NETWORKS` | No | Networks besides loopback that may read `/metrics`, comma separated. Empty means loopback only. A request that came through a proxy is refused whatever its address |
+| `RELEASE_VERSION` | No | The release shown at `GET /`. Default `unreleased`. The deploy sets it to the signed tag |
+| `RATE_LIMIT_ANONYMOUS` | No | Limit for a caller with no credential, counted by address. Default `120/minute`. Each `RATE_LIMIT_*` value must be `<count>/<second\|minute\|hour\|day>` or the start stops |
+| `RATE_LIMIT_SIGNED_IN` | No | Limit for an account or access token, counted by account. Default `600/minute` |
+| `RATE_LIMIT_WRITE` | No | Limit some routes that change something use. Default `120/minute` |
+| `RATE_LIMIT_SENSITIVE` | No | Limit for routes that are costly or dangerous to repeat. Default `20/hour` |
+| `ALERT_MACHINE_SHARE` | No | One machine's share of each daily alert cap (emails and texts). Default `0.25`. A share is never below 10 messages (or the whole cap when that is smaller) |
+| `ALERT_CRITICAL_RESERVE` | No | The part of each daily alert cap kept for critical alerts. Default `0.2`. Applies only to a cap of 10 or more |
 | `WS_TOKEN_IN_URL` | No | Whether the live socket still accepts `?token=` in its address. Unset, it is allowed in development and refused elsewhere. Do not turn it on in production |
 | `REFRESH_GRACE_SECONDS` | No | Seconds a swapped refresh token is still accepted. Default 10 |
 | `EMAIL_CHANGES_PER_HOUR` / `EMAIL_CHANGES_PER_DAY` | No | Limits on one account changing its email. Defaults 3 and 5 |
@@ -66,11 +74,10 @@ The access log is off because the live readings socket carries its token in the 
 | `WS_MAX_PER_USER` | No | Live sockets one account may hold at once. Default 5 |
 | `WS_MAX_PER_ADDRESS` | No | Live sockets one address may hold at once. Default 20 |
 | `SECRET_KEY_PREVIOUS` | No | The key before a rotation, used only to verify tokens and decrypt stored secrets |
-| `TRUSTED_PROXIES` | No | The proxy address X-Real-IP is believed from. Empty by default, so forwarded headers are ignored |
 | `REQUIRE_SESSION_ID` | Development only | Whether an access token with no session is accepted. Always required in production |
 | `LOG_EMAIL_BODIES` | Development only | Log the body of an unsent email, which can hold a link with a token |
 | `REGISTRATION_OPEN` | No | Whether anyone may create an account (`POST /auth/register` and a first OAuth sign-in). Unset, it is open in development and closed everywhere else. A self-made account is a viewer and a viewer reads every machine. Existing accounts still sign in and invitations still work |
-| `ENVIRONMENT` | No | `development` by default. Exactly `development` (ignoring case and spaces) is development and any other value is treated as production: the refresh cookie is marked secure, the contact form needs Turnstile and Resend, only warnings are logged and `/docs`, `/redoc` and `/openapi.json` are switched off. The production compose file fixes it to `production` |
+| `ENVIRONMENT` | No | `production` by default. Exactly `development` (ignoring case and spaces) is development and any other value is treated as production: the refresh cookie is marked secure, the contact form needs Turnstile and Resend, only warnings are logged and `/docs`, `/redoc` and `/openapi.json` are switched off. The production compose file fixes it to `production` |
 | `GOOGLE_CLIENT_ID` | No | Google OAuth2 client ID (required for Google login) |
 | `GOOGLE_CLIENT_SECRET` | No | Google OAuth2 client secret |
 | `GOOGLE_REDIRECT_URI` | No | Google OAuth2 callback URL, default `http://localhost:8000/api/v1/auth/google/callback` |

@@ -14,6 +14,7 @@ this module says so in a warning and skips as a whole. The checks that hold in b
 from __future__ import annotations
 
 import copy
+import json
 import re
 import shutil
 import subprocess
@@ -229,6 +230,14 @@ def test_the_workflow_stays_at_the_root_of_the_monorepo_and_not_in_a_published_f
     assert ROOT not in WORKFLOW.parents
 
 
+def test_the_worker_verify_script_runs_its_tests_and_type_check():
+    # CI runs npm run verify for the worker, so the tests and the type check must stay inside it
+    package = json.loads((MONOREPO / "discord" / "worker" / "package.json").read_text(encoding="utf-8"))
+    verify = package["scripts"]["verify"]
+    for wanted in ("npm test", "npm run typecheck", "npm run lint"):
+        assert wanted in verify, f"npm run verify no longer runs {wanted}"
+
+
 def test_ci_runs_the_discord_job_with_no_secret():
     ci = load(MONOREPO / ".github" / "workflows" / "ci.yml")
     job = ci["jobs"]["discord"]
@@ -249,8 +258,7 @@ def test_ci_runs_the_discord_job_with_no_secret():
         "serverkit check",
         "export-content --check",
         "npm ci",
-        "npm test",
-        "npm run typecheck",
+        "npm run verify",
     ):
         assert wanted in runs
 

@@ -113,6 +113,12 @@ class DeviceHealthResponse(BaseModel):
     diag:             dict[str, int] = {}
     # true while the firmware says its image does not match the board (a monitoring alert is open)
     board_mismatch:   bool = False
+    # the hub's own flags as it last sent them: its board check (mismatch or unknown), its own reset-loop flag, whether it
+    # posts over plain http and the sensors whose set-up it leaves out until the next power-up
+    board_check:      str | None = None
+    hub_reset_loop:   bool = False
+    plain_http:       bool = False
+    setup_excluded:   list[str] = []
     # the threshold rules that cannot be evaluated now because their sensor is faulted or not fitted. The cause is the
     # sensor fault alert, so no alert is raised for the rule itself
     rules_cannot_evaluate: list[CannotEvaluateRule] = []

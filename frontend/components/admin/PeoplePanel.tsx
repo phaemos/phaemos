@@ -119,7 +119,7 @@ export default function PeoplePanel() {
 
   // the table and the list are both in the page (one is hidden by the screen width), so each has its own ids
   const manage = (p: Person, where: 'table' | 'list') => (
-    <Button variant="secondary" size="small" aria-expanded={open === p.id} aria-controls={`actions-${where}-${p.id}`} onClick={() => setOpen(open === p.id ? null : p.id)} aria-label={`${open === p.id ? 'Hide' : 'Show'} actions for ${p.email}`}>
+    <Button variant="secondary" size="small" aria-expanded={open === p.id} aria-controls={`actions-${where}-${p.id}`} onClick={() => setOpen(open === p.id ? null : p.id)} aria-label={`${open === p.id ? 'Hide actions for' : 'Manage'} ${p.email}`}>
       {open === p.id ? 'Hide' : 'Manage'}
     </Button>
   );

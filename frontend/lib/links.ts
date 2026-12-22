@@ -1,7 +1,7 @@
 // the one place a link between the public site and the dashboard is made. The two public env values say where each half
 // lives. Both unset or equal, means one address: every link is a plain path. Different values mean "split mode": a link
 // that crosses between the halves is an absolute address.
-import { appPathOf, linkTo, parseSplitConfig } from './publicPaths';
+import { appPathOf, linkTo, parseSplitConfig } from './publicPaths.ts';
 
 // read on the server at run time and inlined into the browser bundle at build time
 export const SPLIT = parseSplitConfig(process.env.NEXT_PUBLIC_SITE_URL, process.env.NEXT_PUBLIC_APP_URL);

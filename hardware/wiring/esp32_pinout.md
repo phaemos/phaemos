@@ -18,10 +18,10 @@ Place 4.7k ohm pull-up resistors from SDA to 3.3V and SCL to 3.3V (one pair for 
 | VL53L0X | 3.3V | GND | GPIO21 | GPIO22 | 0x29 | Fixed address; use XSHUT to reassign if running multiple |
 | AS5600 | 3.3V | GND | GPIO21 | GPIO22 | 0x36 | Fixed address; only one AS5600 per I2C bus |
 | SSD1306 OLED | 3.3V | GND | GPIO21 | GPIO22 | 0x3C | Some modules use 0x3D; check your specific breakout |
-| MCP23017 port expander | 3.3V | GND | GPIO21 | GPIO22 | 0x20 | Revised board. The firmware probes this address once at boot to recognise the board and does nothing else with it. A driver comes in a later step |
+| MCP23017 port expander | 3.3V | GND | GPIO21 | GPIO22 | 0x20 | Revised board. The firmware probes this address at boot to recognise the board. On the revised image a driver (`firmware/esp32/sensors/mcp23017.cpp`) then reads the seven rail inputs and the push button. The present board's image carries none of it |
 | INA219 (second, relay and strip rail) | 3.3V | GND | GPIO21 | GPIO22 | 0x41 | Revised board. 0.1 ohm shunt at up to 1.5 A, so the driver must use the 320 mV shunt range. Driver comes in a later step |
 
-The revised board also has a push button. The wiring notes do not name its pin and the firmware does not read it. The hub's stored credentials are cleared by holding the DevKit BOOT button (GPIO0) for 5 seconds during the first 30 seconds after power-up (`PROVISION_CLEAR_PIN` in `config.h`). GPIO0 low at reset starts the bootloader, so do not hold it while pressing reset.
+The revised board also has a push button on the port expander's GPB0. The revised image reads it through the expander driver and debounces it in firmware (`BUTTON_PRESS_MS` and `BUTTON_RELEASE_MS` in `config.h`). A 5 second press (`BUTTON_LONG_PRESS_MS`) in the first 30 seconds after a power-up clears the stored credentials. After any other reset (a brown-out or a watchdog) a long press is logged and ignored, so a node that resets next to a pressed button keeps its credentials. A short press is only logged. No revised board has been made, so none of this has run on one. The hub's stored credentials are also cleared by holding the DevKit BOOT button (GPIO0) for 5 seconds during the first 30 seconds after the hub starts, whether from a power-up or a reset (`PROVISION_CLEAR_PIN` in `config.h`). GPIO0 low at reset starts the bootloader, so do not hold it while pressing reset.
 
 ---
 

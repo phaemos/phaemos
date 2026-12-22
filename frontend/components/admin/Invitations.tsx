@@ -56,7 +56,7 @@ export default function Invitations({ resource }: { resource: ApiResource<unknow
                   {inv.invited_by_name ? `Invited by ${inv.invited_by_name}. ` : ''}Runs out <Time value={inv.expires_at} format="datetime" />.
                 </p>
               </div>
-              <Button variant="secondary" size="small" onClick={() => { setNotice(''); setCancelling(inv); }} aria-label={`Cancel the invitation for ${inv.email}`}>Cancel invitation</Button>
+              <Button variant="secondary" size="small" onClick={() => { setNotice(''); setCancelling(inv); }} aria-label={`Cancel invitation for ${inv.email}`}>Cancel invitation</Button>
             </li>
           ))}
         </ul>

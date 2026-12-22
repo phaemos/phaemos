@@ -14,6 +14,7 @@ import bcrypt
 import httpx
 import pyotp
 import qrcode
+from qrcode.image.pure import PyPNGImage
 from fastapi import APIRouter, Body, Cookie, Depends, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -1199,9 +1200,10 @@ def totp_enable(
         name=current_user.email,
         issuer_name="PHAEMOS",
     )
-    img = qrcode.make(uri)
+    # the pure Python PNG writer keeps Pillow and its image parsing out of the API
+    img = qrcode.make(uri, image_factory=PyPNGImage)
     buf = io.BytesIO()
-    img.save(buf, format="PNG")
+    img.save(buf)
     qr_b64 = base64.b64encode(buf.getvalue()).decode()
     return {"qr_code": qr_b64, "secret": secret}
 
@@ -1290,6 +1292,23 @@ def totp_disable(
 
 # ── OAuth ─────────────────────────────────────────────────────────────────────
 
+# the widths of the name and email columns (models/user.py). A provider's profile can hold longer values, which the database
+# would refuse at the commit as a server error
+_NAME_COLUMN = 100
+_EMAIL_COLUMN = 150
+
+
+def _fitting_name(name: str) -> str:
+    return name.strip()[:_NAME_COLUMN]
+
+
+def _fitting_email(email: str, provider: str) -> str:
+    email = email.strip().lower()
+    if len(email) > _EMAIL_COLUMN:
+        raise ApiError(400, Code.PROVIDER_ERROR, f"Your {_PROVIDER_NAMES[provider]} email address is too long to sign in with")
+    return email
+
+
 def _oauth_upsert(db: Session, email: str, name: str, provider: str, provider_id: str) -> User:
     """Find or create a user from an OAuth callback. Returns the user record.
 
@@ -1298,7 +1317,7 @@ def _oauth_upsert(db: Session, email: str, name: str, provider: str, provider_id
     yet, so nobody can reach another person's account by arranging for their address to match.
     Callers only pass an email the provider has verified.
     """
-    email = email.strip().lower()
+    email = _fitting_email(email, provider)
     user = db.query(User).filter(User.oauth_provider == provider, User.oauth_id == provider_id).first()
     if user:
         return user
@@ -1313,7 +1332,7 @@ def _oauth_upsert(db: Session, email: str, name: str, provider: str, provider_id
         return existing
     _require_registration_open()
     user = User(
-        name=name,
+        name=_fitting_name(name),
         email=email,
         password_hash=None,
         oauth_provider=provider,
@@ -1327,6 +1346,76 @@ def _oauth_upsert(db: Session, email: str, name: str, provider: str, provider_id
 
 _LINK_COOKIE = "oauth_link"
 _LINKABLE = ("google", "github")
+# the PKCE code verifier (RFC 7636) of a sign-in or link in progress. It never leaves this server and the browser: the provider
+# sees only its S256 hash at the start and the verifier itself when the code is redeemed, so a code taken from the redirect
+# cannot be redeemed by anyone else, nor pushed into another browser's sign-in (each browser holds its own verifier). Google,
+# GitHub and Microsoft all accept S256 on the endpoints used here
+_PKCE_COOKIE = "oauth_pkce"
+
+
+def _pkce_pair() -> tuple[str, str]:
+    """(verifier, S256 challenge). 64 random bytes give an 86 character verifier, inside the 43 to 128 RFC 7636 allows."""
+    verifier = secrets.token_urlsafe(64)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    return verifier, challenge
+
+
+def _with_pkce(params: dict) -> tuple[dict, str]:
+    verifier, challenge = _pkce_pair()
+    return {**params, "code_challenge": challenge, "code_challenge_method": "S256"}, verifier
+
+
+def _pkce_verifier(request: Request) -> str:
+    """The verifier this browser was given at the start. Without it the code cannot be redeemed, so the sign-in starts again."""
+    verifier = request.cookies.get(_PKCE_COOKIE) or ""
+    if not re.fullmatch(r"[A-Za-z0-9_\-]{43,128}", verifier):
+        raise ApiError(400, Code.OAUTH_STATE_INVALID, "Sign-in expired or was not started here. Try again.")
+    return verifier
+
+
+# what a provider exchange may take before it is given up. The default (5 seconds for everything) is kept for connecting and
+# a little more is allowed for the answer
+_PROVIDER_TIMEOUT = httpx.Timeout(10.0, connect=5.0)
+
+
+async def _provider_call(provider: str, method: str, url: str, **kwargs) -> dict | list:
+    """One call to a provider, answered as JSON. A network failure or an answer that is not JSON is a 502, never a 500.
+
+    The provider's own words never reach our reply: an error text from a provider is shown to the person signing in and could
+    carry anything the provider or someone in the middle chose to put there."""
+    try:
+        async with httpx.AsyncClient(timeout=_PROVIDER_TIMEOUT) as client:
+            response = await client.request(method, url, **kwargs)
+        data = response.json()
+    # a JSON document nested deeply enough to exhaust the parser's recursion is a bad answer like any other
+    except (httpx.HTTPError, ValueError, RecursionError) as exc:
+        logger.warning("%s sign-in: the provider call failed (%s)", provider, type(exc).__name__)
+        raise ApiError(502, Code.PROVIDER_ERROR, f"{_PROVIDER_NAMES[provider]} did not answer as expected. Try again.")
+    if not isinstance(data, (dict, list)):
+        raise ApiError(502, Code.PROVIDER_ERROR, f"{_PROVIDER_NAMES[provider]} did not answer as expected. Try again.")
+    return data
+
+
+async def _redeem_code(provider: str, url: str, **kwargs) -> str:
+    """The access token for a sign-in code. A refusal is a 400 with our own sentence and never the provider's description."""
+    data = await _provider_call(provider, "POST", url, **kwargs)
+    token = data.get("access_token") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or "error" in data or not isinstance(token, str) or not token:
+        # the provider's error code is logged for whoever runs the site. Its description is not even logged: it can hold
+        # anything and the code says what happened
+        code = data.get("error") if isinstance(data, dict) else None
+        # only the characters an OAuth error code is made of (RFC 6749 section 5.2), so it cannot forge a log line
+        shown = re.sub(r"[^\x20-\x7e]", "?", str(code))[:40] if code else "no access token"
+        logger.warning("%s sign-in: the code was refused (%s)", provider, shown)
+        raise ApiError(400, Code.PROVIDER_ERROR, f"{_PROVIDER_NAMES[provider]} did not accept the sign-in. Try again.")
+    return token
+
+
+def _profile_id(provider: str, profile, key: str) -> str:
+    value = profile.get(key) if isinstance(profile, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (str, int)) or not str(value).strip():
+        raise ApiError(502, Code.PROVIDER_ERROR, f"Could not read your {_PROVIDER_NAMES[provider]} profile. Try again.")
+    return str(value)
 
 
 def _provider_authorize(provider: str) -> tuple[str, dict]:
@@ -1371,9 +1460,11 @@ def link_provider_start(
         raise ApiError(409, Code.PROVIDER_ALREADY_LINKED, "A provider is already linked to this account")
     _require_proof(db, current_user, proof, f"link {_PROVIDER_NAMES[provider]}", sid)
     base, params = _provider_authorize(provider)
+    params, verifier = _with_pkce(params)
     state = secrets.token_urlsafe(32)
     response = JSONResponse({"authorize_url": f"{base}?{urlencode({**params, 'state': state})}"})
     _set_cookie(response, _STATE_COOKIE, state, _STATE_PATH, _STATE_SECONDS)
+    _set_cookie(response, _PKCE_COOKIE, verifier, _STATE_PATH, _STATE_SECONDS)
     link = _encode({"sub": str(current_user.id), "ver": current_user.token_version or 0, "sid": sid, "prov": provider},
                    "link", timedelta(seconds=_STATE_SECONDS))
     _set_cookie(response, _LINK_COOKIE, link, _STATE_PATH, _STATE_SECONDS)
@@ -1455,6 +1546,7 @@ def _oauth_complete(db: Session, request: Request, email: str, name: str, provid
         response = RedirectResponse(url=f"{frontend}/profile?linked={provider}")
         _clear_cookie(response, _LINK_COOKIE, _STATE_PATH)
         _clear_cookie(response, _STATE_COOKIE, _STATE_PATH)
+        _clear_cookie(response, _PKCE_COOKIE, _STATE_PATH)
         return response
     user = _oauth_upsert(db, email, name, provider, provider_id)
     return _oauth_finish(db, user, request)
@@ -1462,10 +1554,12 @@ def _oauth_complete(db: Session, request: Request, email: str, name: str, provid
 
 def _oauth_start(authorize_url: str, params: dict) -> RedirectResponse:
     # a random state ties the provider's callback to this browser, so nobody
-    # can finish a sign-in they did not start (login CSRF).
+    # can finish a sign-in they did not start (login CSRF). The PKCE verifier ties the code itself to it as well
+    params, verifier = _with_pkce(params)
     state = secrets.token_urlsafe(32)
     response = RedirectResponse(url=f"{authorize_url}?{urlencode({**params, 'state': state})}")
     _set_cookie(response, _STATE_COOKIE, state, _STATE_PATH, _STATE_SECONDS)
+    _set_cookie(response, _PKCE_COOKIE, verifier, _STATE_PATH, _STATE_SECONDS)
     return response
 
 
@@ -1498,6 +1592,7 @@ def _oauth_finish(db: Session, user: User, request: Request | None = None) -> Re
         db.refresh(session)
         _set_refresh_cookie(response, user, session)
     _clear_cookie(response, _STATE_COOKIE, _STATE_PATH)
+    _clear_cookie(response, _PKCE_COOKIE, _STATE_PATH)
     return response
 
 
@@ -1550,31 +1645,24 @@ async def _google_callback(
     if not settings.google_client_id:
         raise ApiError(501, Code.PROVIDER_NOT_CONFIGURED, "Google OAuth not configured")
     _check_state(state, oauth_state)
-    async with httpx.AsyncClient() as client:
-        token_res = await client.post(
-            "https://oauth2.googleapis.com/token",
-            data={
-                "code": code,
-                "client_id": settings.google_client_id,
-                "client_secret": settings.google_client_secret,
-                "redirect_uri": settings.google_redirect_uri,
-                "grant_type": "authorization_code",
-            },
-        )
-    token_data = token_res.json()
-    if "error" in token_data:
-        raise ApiError(400, Code.PROVIDER_ERROR, token_data.get("error_description", "OAuth error"))
-
-    async with httpx.AsyncClient() as client:
-        profile_res = await client.get(
-            "https://www.googleapis.com/oauth2/v3/userinfo",
-            headers={"Authorization": f"Bearer {token_data['access_token']}"},
-        )
-    profile = profile_res.json()
+    access_token = await _redeem_code("google", "https://oauth2.googleapis.com/token", data={
+        "code": code,
+        "client_id": settings.google_client_id,
+        "client_secret": settings.google_client_secret,
+        "redirect_uri": settings.google_redirect_uri,
+        "grant_type": "authorization_code",
+        "code_verifier": _pkce_verifier(request),
+    })
+    profile = await _provider_call(
+        "google", "GET", "https://www.googleapis.com/oauth2/v3/userinfo", headers={"Authorization": f"Bearer {access_token}"},
+    )
+    subject = _profile_id("google", profile, "sub")
     # only a verified address may sign in to an account or link with one.
-    if not profile.get("email") or profile.get("email_verified") is not True:
+    email = profile.get("email")
+    if not isinstance(email, str) or not email or profile.get("email_verified") is not True:
         raise LinkRefused(400, "Your Google account email is not verified", "provider_unverified")
-    return _oauth_complete(db, request, profile["email"], profile.get("name", ""), "google", profile["sub"])
+    name = profile.get("name") if isinstance(profile.get("name"), str) else ""
+    return _oauth_complete(db, request, email, name, "google", subject)
 
 
 @router.get("/github", response_class=RedirectResponse, status_code=307)
@@ -1610,43 +1698,33 @@ async def _github_callback(
     if not settings.github_client_id:
         raise ApiError(501, Code.PROVIDER_NOT_CONFIGURED, "GitHub OAuth not configured")
     _check_state(state, oauth_state)
-    async with httpx.AsyncClient() as client:
-        token_res = await client.post(
-            "https://github.com/login/oauth/access_token",
-            json={
-                "client_id": settings.github_client_id,
-                "client_secret": settings.github_client_secret,
-                "code": code,
-                "redirect_uri": settings.github_redirect_uri,
-            },
-            headers={"Accept": "application/json"},
-        )
-    token_data = token_res.json()
-    if "error" in token_data:
-        raise ApiError(400, Code.PROVIDER_ERROR, token_data.get("error_description", "OAuth error"))
-
-    access_token = token_data["access_token"]
-    async with httpx.AsyncClient() as client:
-        profile_res = await client.get(
-            "https://api.github.com/user",
-            headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"},
-        )
-        emails_res = await client.get(
-            "https://api.github.com/user/emails",
-            headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"},
-        )
-    profile = profile_res.json()
-    emails = emails_res.json()
+    access_token = await _redeem_code(
+        "github", "https://github.com/login/oauth/access_token",
+        json={
+            "client_id": settings.github_client_id,
+            "client_secret": settings.github_client_secret,
+            "code": code,
+            "redirect_uri": settings.github_redirect_uri,
+            "code_verifier": _pkce_verifier(request),
+        },
+        headers={"Accept": "application/json"},
+    )
+    headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"}
+    profile = await _provider_call("github", "GET", "https://api.github.com/user", headers=headers)
+    github_id = _profile_id("github", profile, "id")
+    emails = await _provider_call("github", "GET", "https://api.github.com/user/emails", headers=headers)
     if not isinstance(emails, list):
         emails = []
+    emails = [e for e in emails if isinstance(e, dict) and isinstance(e.get("email"), str) and e["email"]]
     # only a verified address may sign in to an account or link with one. The
     # public profile email is not checked by GitHub, so it is never used.
-    verified = [e["email"] for e in emails if e.get("verified") and e.get("email")]
-    primary = next((e["email"] for e in emails if e.get("primary") and e.get("verified")), None)
+    verified = [e["email"] for e in emails if e.get("verified") is True]
+    primary = next((e["email"] for e in emails if e.get("primary") is True and e.get("verified") is True), None)
     email = primary or (verified[0] if verified else None)
     if not email:
         raise LinkRefused(400, "Could not retrieve a verified email from GitHub", "provider_unverified")
-    return _oauth_complete(db, request, email, profile.get("name") or profile.get("login", ""), "github", str(profile["id"]))
+    name = profile.get("name") or profile.get("login") or ""
+    return _oauth_complete(db, request, email, name if isinstance(name, str) else "", "github", github_id)
 
 
 def _microsoft_user(db: Session, microsoft_id: str, email: str | None, name: str) -> User:
@@ -1662,12 +1740,12 @@ def _microsoft_user(db: Session, microsoft_id: str, email: str | None, name: str
         return user
     if not email:
         raise ApiError(400, Code.PROVIDER_ERROR, "Your Microsoft account has no email address to sign in with")
-    email = email.strip().lower()
+    email = _fitting_email(email, "microsoft")
     # decided before the address is looked up, so a closed site never says whether an address has an account
     _require_registration_open()
     if db.query(User).filter(User.email == email).first():
         raise ApiError(409, Code.EMAIL_IN_USE, "An account already uses this email. Sign in with your password or the provider you used before.")
-    user = User(name=name, email=email, password_hash=None, oauth_provider="microsoft", oauth_id=microsoft_id)
+    user = User(name=_fitting_name(name), email=email, password_hash=None, oauth_provider="microsoft", oauth_id=microsoft_id)
     db.add(user)
     db.commit()
     db.refresh(user)
@@ -1709,34 +1787,28 @@ async def _microsoft_callback(
     if not settings.microsoft_client_id:
         raise ApiError(501, Code.PROVIDER_NOT_CONFIGURED, "Microsoft OAuth not configured")
     _check_state(state, oauth_state)
-    async with httpx.AsyncClient() as client:
-        token_res = await client.post(
-            f"https://login.microsoftonline.com/{settings.microsoft_tenant}/oauth2/v2.0/token",
-            data={
-                "client_id": settings.microsoft_client_id,
-                "client_secret": settings.microsoft_client_secret,
-                "code": code,
-                "redirect_uri": settings.microsoft_redirect_uri,
-                "grant_type": "authorization_code",
-                "scope": "openid email profile User.Read",
-            },
-        )
-    token_data = token_res.json()
-    if "error" in token_data:
-        raise ApiError(400, Code.PROVIDER_ERROR, token_data.get("error_description", "OAuth error"))
-
-    async with httpx.AsyncClient() as client:
-        profile_res = await client.get(
-            "https://graph.microsoft.com/v1.0/me",
-            headers={"Authorization": f"Bearer {token_data['access_token']}"},
-        )
-    profile = profile_res.json()
-    if not profile.get("id"):
-        raise ApiError(400, Code.PROVIDER_ERROR, "Could not read your Microsoft profile")
-    email = profile.get("mail") or profile.get("userPrincipalName")
+    # refused before the code is redeemed, so a link attempt never reaches Microsoft at all
     if request.cookies.get(_LINK_COOKIE):
         raise ApiError(400, Code.PROVIDER_LINK_REFUSED, "Microsoft cannot be linked to an existing account")
-    user = _microsoft_user(db, profile["id"], email, profile.get("displayName") or "")
+    access_token = await _redeem_code(
+        "microsoft", f"https://login.microsoftonline.com/{settings.microsoft_tenant}/oauth2/v2.0/token",
+        data={
+            "client_id": settings.microsoft_client_id,
+            "client_secret": settings.microsoft_client_secret,
+            "code": code,
+            "redirect_uri": settings.microsoft_redirect_uri,
+            "grant_type": "authorization_code",
+            "scope": "openid email profile User.Read",
+            "code_verifier": _pkce_verifier(request),
+        },
+    )
+    profile = await _provider_call(
+        "microsoft", "GET", "https://graph.microsoft.com/v1.0/me", headers={"Authorization": f"Bearer {access_token}"},
+    )
+    microsoft_id = _profile_id("microsoft", profile, "id")
+    email = profile.get("mail") or profile.get("userPrincipalName")
+    name = profile.get("displayName") or ""
+    user = _microsoft_user(db, microsoft_id, email if isinstance(email, str) else None, name if isinstance(name, str) else "")
     return _oauth_finish(db, user, request)
 
 

@@ -35,7 +35,8 @@ function Item({ label, children, note, extra, className }: { label: string; chil
       <dt className="label text-surface-700 dark:text-surface-300">{label}</dt>
       <dd className="tnum mt-1 text-lg font-semibold text-surface-900 dark:text-surface-50">{children}</dd>
       {note && <dd className="mt-0.5 text-sm text-surface-700 dark:text-surface-300">{note}</dd>}
-      {extra}
+      {/* a group inside a dl may hold only dt and dd, so anything extra is one more description of the same term */}
+      {extra && <dd>{extra}</dd>}
     </div>
   );
 }

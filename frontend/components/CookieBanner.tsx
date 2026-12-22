@@ -33,6 +33,10 @@ export default function CookieBanner() {
   const [analyticsOn, setAnalyticsOn] = useState(false);
   const analyticsId = useId();
   const returnFocusTo = useRef<HTMLElement | null>(null);
+  const customiseRef = useRef<HTMLButtonElement>(null);
+  // the button that switches views unmounts as it is pressed, so focus is moved on to the view that replaces it.
+  // Only a switch the visitor made moves focus: the first render leaves it where the page put it.
+  const focusAfterSwitch = useRef(false);
 
   // unknown is the server render: waiting for the client read avoids a flash of
   // the banner for visitors who already chose.
@@ -73,6 +77,13 @@ export default function CookieBanner() {
     };
   }, [reopened]);
 
+  useEffect(() => {
+    if (!focusAfterSwitch.current) return;
+    focusAfterSwitch.current = false;
+    if (customising) document.getElementById(analyticsId)?.focus();
+    else customiseRef.current?.focus();
+  }, [customising, analyticsId]);
+
   if (!visible) return null;
 
   function choose(choice: 'accepted' | 'declined') {
@@ -83,7 +94,13 @@ export default function CookieBanner() {
 
   function openCustomise() {
     setAnalyticsOn(consent === 'accepted');
+    focusAfterSwitch.current = true;
     setCustomising(true);
+  }
+
+  function leaveCustomise() {
+    focusAfterSwitch.current = true;
+    setCustomising(false);
   }
 
   return (
@@ -96,7 +113,11 @@ export default function CookieBanner() {
       tabIndex={-1}
       onKeyDown={(e) => {
         // closing without a choice only makes sense once a choice exists
-        if (e.key === 'Escape' && consent !== 'unset') closeConsentPrompt();
+        // the next opening starts from the three choices, so a half-made customise view is never shown again
+        if (e.key === 'Escape' && consent !== 'unset') {
+          setCustomising(false);
+          closeConsentPrompt();
+        }
       }}
       className="fixed bottom-0 left-0 right-0 z-50 border-t-4 border-surface-600 dark:border-surface-400 bg-white dark:bg-surface-900 text-surface-900 dark:text-surface-50 px-4 py-4 focus:outline-none sm:flex sm:items-center sm:justify-between sm:gap-6"
     >
@@ -131,7 +152,7 @@ export default function CookieBanner() {
             <button type="button" onClick={() => choose(analyticsOn ? 'accepted' : 'declined')} className={`${choiceClass} ${focusRing}`}>
               Save my choice
             </button>
-            <button type="button" onClick={() => setCustomising(false)} className={`${choiceClass} ${focusRing}`}>
+            <button type="button" onClick={leaveCustomise} className={`${choiceClass} ${focusRing}`}>
               Back
             </button>
           </div>
@@ -144,7 +165,7 @@ export default function CookieBanner() {
           <button type="button" onClick={() => choose('declined')} className={`${choiceClass} ${focusRing}`}>
             Reject non-essential
           </button>
-          <button type="button" onClick={openCustomise} className={`${choiceClass} ${focusRing}`}>
+          <button ref={customiseRef} type="button" onClick={openCustomise} className={`${choiceClass} ${focusRing}`}>
             Customise
           </button>
         </div>

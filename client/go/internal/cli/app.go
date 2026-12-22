@@ -28,12 +28,15 @@ var (
 
 // IO is everything the tool touches outside itself.
 type IO struct {
-	In     io.Reader
-	Out    io.Writer
-	Err    io.Writer
-	InTTY  bool
-	OutTTY bool
-	Getenv func(string) string
+	In    io.Reader
+	Out   io.Writer
+	Err   io.Writer
+	InTTY bool
+	// InConsole is true when standard input is a console or terminal where a typed token would show. It is
+	// asked only when InTTY is false, so it refuses a terminal that cannot hide typing
+	InConsole bool
+	OutTTY    bool
+	Getenv    func(string) string
 	// ReadSecret prompts and reads a line without echo. Nil when there is no terminal.
 	ReadSecret func(prompt string) (string, error)
 	Clock      api.Clock
@@ -49,7 +52,7 @@ type IO struct {
 func RealIO() IO {
 	io := IO{
 		In: os.Stdin, Out: os.Stdout, Err: os.Stderr,
-		InTTY: isTerminal(os.Stdin), OutTTY: isTerminal(os.Stdout),
+		InTTY: isTerminal(os.Stdin), OutTTY: isTerminal(os.Stdout), InConsole: consoleInput(os.Stdin),
 		Getenv: os.Getenv, Now: time.Now, Loc: time.Local, Version: Version, Clock: api.SystemClock(),
 	}
 	if io.InTTY {

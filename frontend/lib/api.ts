@@ -1,14 +1,17 @@
 import axios from 'axios';
-import { isLeaving, refreshAccessToken, tokenIsFresh } from './session';
-import { carriesProof } from './proof';
-import { errorInfo, shouldRenew } from './apiCode';
-import { nextFor } from './publicPaths';
-import { hasSignedInMarker } from './signedIn';
-import { warnDeprecated } from './deprecation';
+import { isLeaving, refreshAccessToken, tokenIsFresh } from './session.ts';
+import { carriesProof } from './proof.ts';
+import { errorInfo, shouldRenew } from './apiCode.ts';
+import { nextFor } from './publicPaths.ts';
+import { hasSignedInMarker } from './signedIn.ts';
+import { warnDeprecated } from './deprecation.ts';
 import type { Telemetry, TelemetryBucket } from '../types/index';
 
 const api = axios.create({
   baseURL: `${process.env.NEXT_PUBLIC_API_URL}/api/v1`,
+  // every request carries the access token, so an address that looks absolute ("https://host/..." or "//host/...") is still read as a
+  // path under the API's base, so no request address can take the token to another host
+  allowAbsoluteUrls: false,
   withCredentials: true,
   headers: { 'Content-Type': 'application/json' },
 });

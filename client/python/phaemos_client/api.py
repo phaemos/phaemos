@@ -1,12 +1,13 @@
 import ipaddress
 import json
 import re
+import ssl
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -48,7 +49,31 @@ class Page:
 
 
 class ReplyTooLarge(Exception):
-    """The reply was longer than MAX_REPLY_BYTES."""
+    """The reply was longer than MAX_REPLY_BYTES. status is the HTTP status it came with. It is None when it
+    is not known."""
+
+    def __init__(self, message: str, status: int | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+class BadReply(ValueError):
+    """A 2xx reply that is not the JSON the route promises: not JSON at all, not UTF-8 or the wrong shape
+    (an object where a list was due or the reverse). It is a ValueError, so code written against the older
+    plain ValueError still catches it."""
+
+
+def _segment(value: object) -> str:
+    """One id made safe as a single path segment. Every reserved character is escaped, so a slash or a
+    question mark cannot add a segment or start a query. A segment of only dots is escaped too: an HTTP
+    client resolves a bare "." or ".." as a step up the path, which would send the request to another
+    route. The id is taken as its text, so a uuid.UUID is sent the way the f-string this replaced sent
+    it."""
+    text = "" if value is None else str(value)
+    if not text:
+        raise ValueError("an id must not be empty")
+    escaped = quote(text, safe="")
+    return escaped.replace(".", "%2E") if escaped.strip(".") == "" else escaped
 
 
 _TOKEN_SHAPE = re.compile(r"pht_[A-Za-z0-9_\-]+")
@@ -193,8 +218,9 @@ def check_base_url(url: str, allow_insecure_http: bool = False) -> str:
 class PhaemosClient:
     """Thin wrapper over the PHAEMOS HTTP API.
 
-    Telemetry ingest authenticates with a device API key in the X-API-Key header.
-    Account routes use the session cookie set by login.
+    Telemetry ingest authenticates with a device key in the X-API-Key header. Every other route takes an
+    API token (pht_...) sent as Authorization: Bearer. There is no login and no session cookie: a token is
+    made on the dashboard and passed in as token.
     """
 
     def __init__(
@@ -273,7 +299,7 @@ class PhaemosClient:
         return self._paged("/api/v1/devices", params, limit)
 
     def get_device(self, device_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/api/v1/devices/{device_id}")
+        return self._request("GET", f"/api/v1/devices/{_segment(device_id)}")
 
     def list_alerts(
         self,
@@ -299,7 +325,7 @@ class PhaemosClient:
         return self._paged("/api/v1/alerts", params, limit)
 
     def get_alert(self, alert_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/api/v1/alerts/{alert_id}")
+        return self._request("GET", f"/api/v1/alerts/{_segment(alert_id)}")
 
     def list_windows(self, limit: int = DEFAULT_LIST_LIMIT) -> Page:
         return self._paged("/api/v1/maintenance-windows", {}, limit)
@@ -308,12 +334,12 @@ class PhaemosClient:
         """The account's unrevoked API tokens, newest first. A token may read the list, never change it."""
         items, _ = self._call("GET", "/api/v1/tokens")
         if not isinstance(items, list):
-            raise ValueError("the reply is not a list")
+            raise BadReply("the reply is not a list")
         return items
 
     def resolve_alert(self, alert_id: str) -> dict[str, Any]:
         """Resolve an alert. It needs a token of the operate scope. Repeating it is safe, so it is retried."""
-        return self._request("POST", f"/api/v1/alerts/{alert_id}/resolve", idempotent=True)
+        return self._request("POST", f"/api/v1/alerts/{_segment(alert_id)}/resolve", idempotent=True)
 
     def list_tickets(
         self,
@@ -339,10 +365,10 @@ class PhaemosClient:
         return self._paged("/api/v1/tickets", params, limit)
 
     def get_ticket(self, ticket_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/api/v1/tickets/{ticket_id}")
+        return self._request("GET", f"/api/v1/tickets/{_segment(ticket_id)}")
 
     def latest_reading(self, device_id: str) -> dict[str, Any]:
-        return self._request("GET", f"/api/v1/telemetry/{device_id}/latest")
+        return self._request("GET", f"/api/v1/telemetry/{_segment(device_id)}/latest")
 
     def readings_page(
         self,
@@ -361,9 +387,9 @@ class PhaemosClient:
             params["from"] = from_ts
         if to_ts:
             params["to"] = to_ts
-        items, headers = self._call("GET", f"/api/v1/telemetry/{device_id}", params=params)
+        items, headers = self._call("GET", f"/api/v1/telemetry/{_segment(device_id)}", params=params)
         if not isinstance(items, list):
-            raise ValueError("the reply is not a list")
+            raise BadReply("the reply is not a list")
         return Page(items, None, bool(headers.get("X-Next-Before")), headers.get("X-Next-Before") or None)
 
     def readings(
@@ -421,9 +447,9 @@ class PhaemosClient:
                 query["skip"] = len(items)
             page, headers = self._call("GET", path, params=query)
             if not isinstance(page, list):
-                raise ValueError("the reply is not a list")
+                raise BadReply("the reply is not a list")
             if items and page and page[0] == items[0]:
-                raise ValueError(f"{path} ignored its paging parameters (it sent the same page twice)")
+                raise BadReply(f"{path} ignored its paging parameters (it sent the same page twice)")
             if headers.get("X-Total-Count", "").isdigit():
                 total = int(headers["X-Total-Count"])
             items.extend(page)
@@ -458,7 +484,7 @@ class PhaemosClient:
             method, path, body=body, use_key=use_key, idempotent=idempotent, retry=not use_key
         )
         if not isinstance(parsed, dict):
-            raise ValueError("the reply is not a JSON object")
+            raise BadReply("the reply is not a JSON object")
         return parsed
 
     def _call(
@@ -509,7 +535,9 @@ class PhaemosClient:
             for chunk in response.iter_bytes():
                 data += chunk
                 if len(data) > MAX_REPLY_BYTES:
-                    raise ReplyTooLarge(f"the reply is longer than {MAX_REPLY_BYTES} bytes")
+                    raise ReplyTooLarge(
+                        f"the reply is longer than {MAX_REPLY_BYTES} bytes", status=response.status_code
+                    )
                 if time.monotonic() > ends:
                     raise TimeoutError(f"the reply took longer than {self._deadline:g} seconds")
             if response.status_code >= 300:
@@ -539,7 +567,11 @@ class PhaemosClient:
             headers = response.headers
         if not data:
             return {}, headers
-        return json.loads(bytes(data)), headers
+        try:
+            return json.loads(bytes(data)), headers
+        except ValueError as error:
+            # JSONDecodeError and UnicodeDecodeError both land here: a proxy's HTML page or a cut reply
+            raise BadReply(f"the {response.status_code} reply is not JSON") from error
 
 
 def _retry_after(value: str | None) -> float:
@@ -549,6 +581,15 @@ def _retry_after(value: str | None) -> float:
         return DEFAULT_RETRY_AFTER
 
 
-def _is_certificate_error(error: Exception) -> bool:
-    text = f"{type(error).__name__} {error}".lower()
-    return "certificate" in text or "ssl" in text
+def _is_certificate_error(error: BaseException) -> bool:
+    """True when a TLS failure sits anywhere in the chain of causes. httpx wraps the ssl module's error in
+    its own ConnectError (through httpcore), so the type is found by walking __cause__ and __context__. A
+    TLS failure is never retried: the same certificate fails the same way every time."""
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        if isinstance(current, ssl.SSLError):
+            return True
+        seen.add(id(current))
+        current = current.__cause__ or current.__context__
+    return False

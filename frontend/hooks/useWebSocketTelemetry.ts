@@ -12,33 +12,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { Telemetry } from '../types/index';
 import { buildTelemetryWsUrl, authFrame } from '../lib/wsUrl';
 import { refreshAccessToken, tokenIsFresh } from '../lib/session';
-import { MAX_TRIES, createLiveSocket, type LiveState, type StopReason } from '../lib/liveSocket';
+import { createLiveSocket } from '../lib/liveSocket';
+import { liveStatusOf, wsStatusOf, type LiveStatus, type WsStatus } from '../lib/liveStatus';
 
-export type WsStatus = 'connecting' | 'open' | 'closed' | 'auth_failed' | 'unavailable';
-
-export type LiveStatus =
-  | { state: 'live'; reason: null }
-  | { state: 'reconnecting'; reason: null }
-  | { state: 'stopped'; reason: string };
-
-export const STOPPED_REASONS: Record<StopReason, string> = {
-  session: 'Your session has ended, so live updates stopped. Sign in again to get them back.',
-  refused: 'The API refused live updates for this machine. The page still refreshes its readings on its own.',
-  retries: `Live updates stopped after ${MAX_TRIES} tries to reconnect. The page still refreshes its readings on its own.`,
-  frame: 'Live updates could not start. The page still refreshes its readings on its own.',
-};
-
-export function liveStatusOf(state: LiveState): LiveStatus {
-  if (state.state === 'live') return { state: 'live', reason: null };
-  if (state.state === 'reconnecting') return { state: 'reconnecting', reason: null };
-  return { state: 'stopped', reason: STOPPED_REASONS[state.why] };
-}
-
-function wsStatusOf(state: LiveState): WsStatus {
-  if (state.state === 'live') return 'open';
-  if (state.state === 'reconnecting') return 'connecting';
-  return state.why === 'retries' ? 'unavailable' : 'auth_failed';
-}
+export { STOPPED_REASONS, liveStatusOf, type LiveStatus, type WsStatus } from '../lib/liveStatus';
 
 interface Options {
   onMessage: (reading: Telemetry) => void;

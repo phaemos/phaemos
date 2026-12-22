@@ -4,7 +4,7 @@
 
 namespace {
 
-const size_t MAX_FAULT_TEXT = 17;   // the display row is "STATUS: " plus this
+const size_t MAX_FAULT_TEXT = 17;   // the display's status row shows this whole (it holds 21 characters)
 
 const char* word(StatusKind k) {
     switch (k) {

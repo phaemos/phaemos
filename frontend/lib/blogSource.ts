@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'fs';
 import { join } from 'path';
-import { parsePost, sortPosts, type Post } from './blog';
+import { parsePost, sortPosts, type Post } from './blog.ts';
 
 const CONTENT_DIR = join(process.cwd(), 'content', 'blog');
 

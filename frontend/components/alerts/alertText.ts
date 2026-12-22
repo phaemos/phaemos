@@ -1,9 +1,9 @@
-import { metricLabel as readingLabel } from '@/lib/alertMetrics';
-import { describeBreach, parseAlertMessage } from '@/lib/alertGroups';
-import { monitoringAlertText } from '@/lib/alertText';
-import { faultWords, sensorName } from '@/lib/machineState';
-import { evidenceWords } from '@/lib/anomalyEvidence';
-import { isModelAlert } from '@/lib/alertLife';
+import { metricLabel as readingLabel } from '../../lib/alertMetrics.ts';
+import { describeBreach, parseAlertMessage } from '../../lib/alertGroups.ts';
+import { monitoringAlertText } from '../../lib/alertText.ts';
+import { faultWords, sensorName } from '../../lib/machineState.ts';
+import { evidenceWords } from '../../lib/anomalyEvidence.ts';
+import { isModelAlert } from '../../lib/alertLife.ts';
 
 // one alert in words a reader can use: a machine alert as "Temperature 38.7 °C over 30.0 °C" and a monitoring alert with
 // its sensor named in plain words. A message that matches neither is shown as the API wrote it.

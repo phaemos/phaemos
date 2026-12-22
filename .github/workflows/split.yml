@@ -21,6 +21,9 @@ concurrency:
 jobs:
   publish:
     name: Publish ${{ matrix.folder }}
+    # only this repository publishes. A fork with a secret of the same name would otherwise try
+    # to push into the component repositories
+    if: github.repository == 'phaemos/phaemos'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:

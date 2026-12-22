@@ -229,7 +229,7 @@ test("ticket: a forged or replayed form is refused by the signature check", asyn
   assert.equal(h.calls.length, 0);
 });
 
-test("ticket: a form id that names no kind, or no member, is refused", async () => {
+test("ticket: a form id that names no kind or no member is refused", async () => {
   const h = new Harness(env());
   h.router = () => json({});
   assert.equal(parseTicketModalId("t|nonsense", content.ticket_kinds), null);
@@ -261,4 +261,28 @@ test("ticket: helpers read the form and the tag secret strictly", () => {
     tags,
   );
   assert.equal(body.applied_tags, undefined);
+});
+
+// the ticket cooldown and the redelivery list live in one isolate's memory, like the report limit. each
+// Harness is its own app, as a new isolate is (see "How far the report and ticket limits reach")
+test("ticket: the ten minute limit and the redelivery check are per instance", async () => {
+  const first = new Harness(env());
+  const second = new Harness(env());
+  for (const h of [first, second]) h.router = () => json({});
+  second.clock = first.clock;
+  const same = id(92);
+  assert.ok(
+    shape(await first.send(form("One", "Details", kind, ALICE, same))).content.startsWith("Thank you"),
+  );
+  assert.ok(shape(await first.send(form("Two", "Details"))).content.startsWith("Please wait ten minutes"));
+  // the same interaction reaching a second instance posts again: the copy is closed by staff by hand
+  assert.ok(
+    shape(await second.send(form("One", "Details", kind, ALICE, same))).content.startsWith("Thank you"),
+  );
+  assert.equal(hook(first).length + hook(second).length, 2);
+  // a replaced instance starts with no cooldown
+  const recycled = new Harness(env());
+  recycled.router = () => json({});
+  recycled.clock = first.clock;
+  assert.ok(shape(await recycled.send(form("Three", "Details"))).content.startsWith("Thank you"));
 });

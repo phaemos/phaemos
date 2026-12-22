@@ -44,6 +44,15 @@ class DeviceHealth(Base):
     # the sensor keys the firmware says it was built without, as the hub last reported them. Kept apart from the admin's
     # own list on the device
     not_fitted_by_firmware = Column(JSONB, nullable=False, default=list, server_default="[]")
+    # the hub's own board check when it is not ok ("mismatch" or "unknown"). Null while the hub reports nothing wrong (migration 042)
+    board_check = Column(String(16))
+    # true while the hub itself says it is in a reset loop. The API's own count of boots is `reset_loop` below and the two are kept
+    # apart: the hub sees resets the API never hears about
+    hub_reset_loop = Column(Boolean, nullable=False, default=False, server_default="false")
+    # true while the hub posts over plain HTTP (a bench build)
+    plain_http = Column(Boolean, nullable=False, default=False, server_default="false")
+    # the sensors whose set-up the hub left out until the next power-up, by name
+    setup_excluded = Column(JSONB, nullable=False, default=list, server_default="[]")
     # per sensor key: when its fault began, when it last came back ok and its recent state changes. The fault alerts
     # are raised and resolved from this: {"bme280": {"since": iso, "ok_since": iso, "flips": [iso]}}
     sensor_track = Column(JSONB, nullable=False, default=dict, server_default="{}")
