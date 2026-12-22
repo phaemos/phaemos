@@ -58,7 +58,7 @@ rehearse() {
     : > "${log}"
     code=0
     out="$(env PATH="${stub}:${PATH}" TMPDIR="${tmp}" FAKE_LOG="${log}" "${settings[@]}" \
-        "${BASH}" "${repo}/infra/scripts/rehearse-deploy.sh" "$@" 2>&1)" || code=$?
+        "${RUN_BASH:-${BASH}}" "${repo}/infra/scripts/rehearse-deploy.sh" "$@" 2>&1)" || code=$?
 }
 # a folder exactly as the rehearsal makes one
 kept_dir() {
@@ -121,6 +121,16 @@ rehearse FAKE_EXISTING=yes --
 removed_anything && fail "the refused run removed Docker objects"
 [ -e "${state}" ] && fail "the refused run wrote a state file"
 echo "ok    a full run refuses while a container of the project exists"
+# a CI runner keeps bash and docker in one folder (/usr/bin): the bash's folder must not put that
+# docker ahead of the one on PATH
+beside="${work}/beside"
+mkdir "${beside}"
+ln -s "${BASH}" "${beside}/bash"
+printf '#!/bin/sh\nexit 0\n' > "${beside}/docker"
+chmod +x "${beside}/docker"
+RUN_BASH="${beside}/bash" rehearse FAKE_EXISTING=yes --
+[ "${code}" = "2" ] || fail "a docker beside the bash was used in place of the one on PATH: exit ${code}: ${out}"
+echo "ok    a docker beside the bash does not shadow the one on PATH"
 mv "${work}/state.saved" "${state}"
 
 echo "== --down removes only a folder the rehearsal made"

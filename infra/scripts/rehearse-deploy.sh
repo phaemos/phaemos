@@ -65,10 +65,6 @@ if [ "${BASH_VERSINFO[0]}" -lt 4 ]; then
     echo "On a Mac: brew install bash, then run: \"\$(brew --prefix)/bin/bash\" infra/scripts/rehearse-deploy.sh" >&2
     exit 2
 fi
-# the scripts this one runs (deploy.sh, migrate.sh, render-cors.sh) start with plain `bash`, so
-# the bash running this script goes first on PATH for them
-PATH="$(dirname "${BASH}"):${PATH}"
-export PATH
 command -v git > /dev/null || { echo "git is needed" >&2; exit 2; }
 # the pointer to a kept stack's folder lives in this checkout's git folder, which only its owner
 # can write. A fixed name in a shared temporary folder could be planted by another account
@@ -178,6 +174,13 @@ CURL="curl"
 work="$(mktemp -d "${TMPDIR:-/tmp}/${PROJECT}.XXXXXX")"
 chmod 700 "${work}"
 : > "${work}/${MARKER}"
+# the scripts this one runs (deploy.sh, migrate.sh, render-cors.sh) start with plain `bash`, so a
+# folder holding only a link to the bash running this script goes first on PATH for them. The
+# bash's own folder is not put first: on a CI runner it is /usr/bin, which also holds docker
+mkdir "${work}/bash-first"
+ln -s "${BASH}" "${work}/bash-first/bash"
+PATH="${work}/bash-first:${PATH}"
+export PATH
 # only a full run has a stack to keep, so only it records its folder
 [ "${mode}" = "full" ] && printf '%s\n' "${work}" > "${STATE_DIR_FILE}"
 on_exit() {
