@@ -38,7 +38,7 @@ class ContactRequest(BaseModel):
 async def _verify_turnstile(token: str, remote_ip: str) -> bool:
     # verify the Turnstile token server-side so the captcha cannot be bypassed
     # by stripping it from the request.
-    if not token:
+    if not token.strip():
         return False
 
     data = {"secret": settings.turnstile_secret_key, "response": token}
@@ -58,7 +58,12 @@ async def _verify_turnstile(token: str, remote_ip: str) -> bool:
         # visitor, so it is a 503 rather than a failed check or a 500.
         logger.warning("turnstile verification service could not be reached")
         raise ApiError(503, Code.CHALLENGE_UNAVAILABLE, "The security check is unavailable right now. Please try again shortly.")
-    return result.get("success", False) is True
+    if result.get("success") is not True:
+        return False
+    # the public test widget omits the action from successful development checks
+    if settings.is_development and "action" not in result:
+        return True
+    return result.get("action") == "contact"
 
 
 def _send_email(payload: ContactRequest) -> bool:
@@ -96,7 +101,7 @@ async def submit_contact(request: Request, payload: ContactRequest):
     if settings.turnstile_secret_key:
         ok = await _verify_turnstile(payload.turnstile_token, remote_ip)
         if not ok:
-            raise ApiError(422, Code.CHALLENGE_FAILED, "Turnstile verification failed")
+            raise ApiError(422, Code.CHALLENGE_FAILED, "We could not verify the security check. Please try again.")
     elif not settings.is_development:
         # fail closed: without a secret the check cannot run;
         # skipping it would leave the form open to bots. Only an exact development

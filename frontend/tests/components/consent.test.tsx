@@ -72,6 +72,12 @@ describe('CookieBanner', () => {
       expect(buttons[0].className).toContain('focus-visible:outline');
     });
 
+    it('keeps the policy link large enough and the choices reachable on short screens', () => {
+      render(<CookieBanner />);
+      expect(screen.getByRole('link', { name: 'Cookies page' }).className).toContain('min-h-[44px]');
+      expect(screen.getByRole('dialog').className).toContain('overflow-y-auto');
+    });
+
     it('stays hidden once a choice is stored', () => {
       window.localStorage.setItem(CONSENT_KEY, 'declined');
       render(<CookieBanner />);
@@ -311,6 +317,35 @@ describe('GoogleAnalytics', () => {
       act(() => writeConsent('declined'));
       expect(disabledFor(id)).toBe(true);
       expect(reloads()).toBe(1);
+    });
+
+    it('unloads the tag when another tab clears the choice', async () => {
+      const reloads = watchReloads();
+      const id = freshId();
+      writeConsent('accepted');
+      render(<GoogleAnalytics />);
+      await waitFor(() => expect(gtagScript()).not.toBeNull());
+      act(() => {
+        window.localStorage.clear();
+        window.dispatchEvent(new StorageEvent('storage', { key: null }));
+      });
+      expect(disabledFor(id)).toBe(true);
+      expect(reloads()).toBe(1);
+    });
+
+    it('honours withdrawal when storage still reads the old choice but refuses writes', async () => {
+      const reloads = watchReloads();
+      const id = freshId();
+      writeConsent('accepted');
+      render(<><GoogleAnalytics /><CookieSettingsButton /><CookieBanner /></>);
+      await waitFor(() => expect(gtagScript()).not.toBeNull());
+      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full'); });
+      const user = userEvent.setup();
+      await user.click(screen.getByRole('button', { name: 'Cookie settings' }));
+      await user.click(screen.getByRole('button', { name: 'Reject non-essential' }));
+      expect(disabledFor(id)).toBe(true);
+      expect(window.localStorage.getItem(CONSENT_KEY)).not.toBe('accepted');
+      expect(reloads()).toBe(0);
     });
 
     it('does not reload on a decline when the tag never loaded', () => {

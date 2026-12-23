@@ -7,6 +7,22 @@ Versioning follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ---
 
+## [Unreleased]
+
+We fixed two cases where visitors could lose control of their analytics choice. We also tightened the contact form and documentation checks.
+
+### Changed
+
+- We check the search index during the documentation build. A missing result page now stops the build before publication.
+
+### Security
+
+- We check that Turnstile approved the contact form before sending a message. The form announces progress and asks for a fresh check after a failed delivery without losing the draft.
+
+### Fixed
+
+- We stop Google Analytics when another tab clears consent. A failed storage write no longer overrides a withdrawal during the visit. The cookie controls stay within reach on short screens.
+
 ## [2.9.0] - 2026-12-22
 
 Tightens the API's request limits and sign-in, keeps the edge gateway and both clients safe from a bad network or a bad reply, adds deploy, launch and repository checks and moves the stack to Redis 8. Every part of the repository gains the tests it lacked. Nothing here is a hardware result: the firmware is proven by host tests and emulation only.

@@ -1,4 +1,5 @@
 import asyncio
+import secrets
 
 import httpx
 import pytest
@@ -14,7 +15,7 @@ PAYLOAD = {
     "email": "jane@example.com",
     "subject": "Question",
     "message": "Hello there",
-    "turnstile_token": "token-from-widget",
+    "turnstile_token": secrets.token_urlsafe(),
 }
 
 
@@ -24,7 +25,7 @@ def cloudflare(monkeypatch):
     # mock transport, so no test ever reaches the network. The handler list
     # records each request for assertions.
     calls = []
-    behaviour = {"handler": lambda request: httpx.Response(200, json={"success": True})}
+    behaviour = {"handler": lambda request: httpx.Response(200, json={"success": True, "action": "contact"})}
     real_client = httpx.AsyncClient
 
     def handler(request):
@@ -79,13 +80,13 @@ def test_development_is_matched_after_trimming_and_lowercasing(client, monkeypat
 def test_reply_that_is_not_an_object_is_503(client, monkeypatch, cloudflare):
     behaviour, _ = cloudflare
     behaviour["handler"] = lambda request: httpx.Response(200, json=["success"])
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
     res = client.post("/api/v1/contact", json=PAYLOAD)
     assert res.status_code == 503
 
 
 def test_token_over_2048_characters_is_rejected(client, monkeypatch, cloudflare):
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
     res = client.post("/api/v1/contact", json={**PAYLOAD, "turnstile_token": "a" * 2049})
     assert res.status_code == 422
 
@@ -109,15 +110,16 @@ def test_failed_verification_is_422(client, monkeypatch, cloudflare):
     behaviour, _ = cloudflare
     behaviour["handler"] = lambda request: httpx.Response(200, json={"success": False})
     monkeypatch.setattr(settings, "environment", "production")
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
     res = client.post("/api/v1/contact", json=PAYLOAD)
     assert res.status_code == 422
 
 
-def test_missing_token_is_422_without_calling_cloudflare(client, monkeypatch, cloudflare):
+@pytest.mark.parametrize("value", ["", "   "])
+def test_missing_token_is_422_without_calling_cloudflare(client, monkeypatch, cloudflare, value):
     _, calls = cloudflare
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
-    res = client.post("/api/v1/contact", json={**PAYLOAD, "turnstile_token": ""})
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
+    res = client.post("/api/v1/contact", json={**PAYLOAD, "turnstile_token": value})
     assert res.status_code == 422
     assert calls == []
 
@@ -129,7 +131,7 @@ def test_network_error_is_503(client, monkeypatch, cloudflare):
         raise httpx.ConnectTimeout("timed out", request=request)
 
     behaviour["handler"] = boom
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
     res = client.post("/api/v1/contact", json=PAYLOAD)
     assert res.status_code == 503
     assert "security check" in res.json()["detail"]
@@ -138,42 +140,64 @@ def test_network_error_is_503(client, monkeypatch, cloudflare):
 def test_cloudflare_error_status_is_503(client, monkeypatch, cloudflare):
     behaviour, _ = cloudflare
     behaviour["handler"] = lambda request: httpx.Response(500, text="oops")
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
     res = client.post("/api/v1/contact", json=PAYLOAD)
     assert res.status_code == 503
+
+
+@pytest.mark.parametrize("action", [None, "signup"])
+def test_production_requires_the_contact_action(client, monkeypatch, cloudflare, action):
+    behaviour, _ = cloudflare
+    result = {"success": True}
+    if action is not None:
+        result["action"] = action
+    behaviour["handler"] = lambda request: httpx.Response(200, json=result)
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
+    monkeypatch.setattr(contact, "_send_email", lambda payload: pytest.fail("unverified message"))
+    res = client.post("/api/v1/contact", json=PAYLOAD)
+    assert res.status_code == 422
+
+
+def test_development_accepts_a_test_widget_without_an_action(client, monkeypatch, cloudflare):
+    behaviour, _ = cloudflare
+    behaviour["handler"] = lambda request: httpx.Response(200, json={"success": True})
+    monkeypatch.setattr(settings, "environment", "development")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
+    assert client.post("/api/v1/contact", json=PAYLOAD).status_code == 204
 
 
 def test_success_is_204(client, monkeypatch, cloudflare):
     _, calls = cloudflare
     monkeypatch.setattr(settings, "environment", "production")
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
     res = client.post("/api/v1/contact", json=PAYLOAD)
     assert res.status_code == 204
     assert len(calls) == 1
     assert str(calls[0].url) == VERIFY_URL
     body = calls[0].content.decode()
-    assert "response=token-from-widget" in body
-    assert "secret=test-secret" in body
+    assert f"response={PAYLOAD['turnstile_token']}" in body
+    assert f"secret={settings.turnstile_secret_key}" in body
 
 
 def test_empty_remote_ip_is_not_sent(monkeypatch, cloudflare):
     _, calls = cloudflare
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
-    assert asyncio.run(contact._verify_turnstile("token", "")) is True
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
+    assert asyncio.run(contact._verify_turnstile(PAYLOAD["turnstile_token"], "")) is True
     assert str(calls[0].url) == VERIFY_URL
     assert "remoteip" not in calls[0].content.decode()
 
 
 def test_known_remote_ip_is_sent(monkeypatch, cloudflare):
     _, calls = cloudflare
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
-    assert asyncio.run(contact._verify_turnstile("token", "203.0.113.7")) is True
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
+    assert asyncio.run(contact._verify_turnstile(PAYLOAD["turnstile_token"], "203.0.113.7")) is True
     assert "remoteip=203.0.113.7" in calls[0].content.decode()
 
 
 def test_route_sends_the_visitor_address_from_the_limiter(client, monkeypatch, cloudflare):
     _, calls = cloudflare
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
     monkeypatch.setattr(contact, "_real_ip", lambda request: "198.51.100.9")
     res = client.post("/api/v1/contact", json=PAYLOAD)
     assert res.status_code == 204
@@ -197,10 +221,10 @@ def resend(monkeypatch):
     monkeypatch.setattr(
         contact.httpx, "AsyncClient",
         lambda *a, **k: real_client(*a, **{**k, "transport": httpx.MockTransport(
-            lambda request: httpx.Response(200, json={"success": True}))}),
+            lambda request: httpx.Response(200, json={"success": True, "action": "contact"}))}),
     )
     monkeypatch.setattr(email_service.resend.Emails, "send", staticmethod(fake_send))
-    monkeypatch.setattr(settings, "turnstile_secret_key", "test-secret")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
     monkeypatch.setattr(settings, "environment", "production")
     monkeypatch.setattr(settings, "resend_api_key", "re_test_key")
     monkeypatch.setattr(settings, "from_email", "no-reply@example.com")

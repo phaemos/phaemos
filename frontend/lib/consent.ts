@@ -10,9 +10,7 @@ export type ConsentState = ConsentChoice | 'unset' | 'unknown';
 
 const listeners = new Set<() => void>();
 
-// a copy of the choice for visits where storage cannot be used (some private
-// windows throw). It is only consulted when storage fails, so a choice removed
-// from storage in another tab is never hidden by a stale copy.
+// a failed write can leave a readable but outdated choice in storage
 let memoryChoice: ConsentChoice | null = null;
 let promptOpen = false;
 let storageListening = false;
@@ -27,11 +25,12 @@ function isChoice(value: unknown): value is ConsentChoice {
 
 export function readConsent(): ConsentState {
   if (typeof window === 'undefined') return 'unknown';
+  if (memoryChoice) return memoryChoice;
   try {
     const value = window.localStorage.getItem(CONSENT_KEY);
     return isChoice(value) ? value : 'unset';
   } catch {
-    return memoryChoice ?? 'unset';
+    return 'unset';
   }
 }
 
@@ -40,15 +39,29 @@ export function writeConsent(choice: ConsentChoice): void {
     window.localStorage.setItem(CONSENT_KEY, choice);
     memoryChoice = null;
   } catch {
-    // storage is unusable here, so the in-memory copy carries the choice for this visit
     memoryChoice = choice;
+    if (choice === 'declined') {
+      // a full store may still allow removal of a previous acceptance
+      try {
+        window.localStorage.removeItem(CONSENT_KEY);
+      } catch {
+        // private browsing can block removal as well
+      }
+    }
   }
   notify();
 }
 
+export function hasTemporaryChoice(): boolean {
+  return memoryChoice !== null;
+}
+
 function onStorage(event: StorageEvent) {
   // key is null when storage was cleared in another tab
-  if (event.key === null || event.key === CONSENT_KEY) notify();
+  if (event.key === null || event.key === CONSENT_KEY) {
+    memoryChoice = null;
+    notify();
+  }
 }
 
 // the storage event only fires in the other tabs, so same-tab changes go

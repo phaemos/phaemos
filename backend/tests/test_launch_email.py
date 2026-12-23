@@ -27,7 +27,7 @@ CONTACT_PAYLOAD = {
     "email": "jane@example.com",
     "subject": "Question",
     "message": "Hello there",
-    "turnstile_token": "token",
+    "turnstile_token": secrets.token_urlsafe(),
 }
 
 
@@ -51,9 +51,9 @@ def turnstile_passes(monkeypatch):
     monkeypatch.setattr(
         contact.httpx, "AsyncClient",
         lambda *a, **k: real_client(*a, **{**k, "transport": httpx.MockTransport(
-            lambda request: httpx.Response(200, json={"success": True}))}),
+            lambda request: httpx.Response(200, json={"success": True, "action": "contact"}))}),
     )
-    monkeypatch.setattr(settings, "turnstile_secret_key", "fake-turnstile-secret")
+    monkeypatch.setattr(settings, "turnstile_secret_key", secrets.token_hex())
     monkeypatch.setattr(settings, "contact_email_to", "inbox@example.com")
 
 

@@ -119,9 +119,9 @@ export default function CookieBanner() {
           closeConsentPrompt();
         }
       }}
-      className="fixed bottom-0 left-0 right-0 z-50 border-t-4 border-surface-600 dark:border-surface-400 bg-white dark:bg-surface-900 text-surface-900 dark:text-surface-50 px-4 py-4 focus:outline-none sm:flex sm:items-center sm:justify-between sm:gap-6"
+      className="fixed bottom-0 left-0 right-0 z-50 max-h-[85dvh] overflow-y-auto border-t-4 border-surface-600 dark:border-surface-400 bg-white dark:bg-surface-900 text-surface-900 dark:text-surface-50 px-4 py-4 focus-visible:outline-2 focus-visible:-outline-offset-4 lg:flex lg:items-center lg:justify-between lg:gap-6"
     >
-      <div className="mb-3 sm:mb-0">
+      <div className="mb-3 lg:mb-0">
         {/* a paragraph, not a heading: the banner comes first in the page and a heading would land before the h1 */}
         <p id="cookie-banner-title" className="text-base font-semibold">
           Cookies and analytics
@@ -132,7 +132,7 @@ export default function CookieBanner() {
           off. You can change your choice at any time with Cookie settings.{' '}
           <a
             href="/cookies"
-            className={`font-medium underline underline-offset-2 text-brand-800 dark:text-brand-300 hover:no-underline ${focusRing}`}
+            className={`inline-flex min-h-[44px] min-w-[44px] items-center font-medium underline underline-offset-2 text-brand-800 dark:text-brand-300 hover:no-underline ${focusRing}`}
           >
             Cookies page
           </a>
@@ -145,7 +145,7 @@ export default function CookieBanner() {
             <span className="font-semibold">Strictly necessary:</span> always on. They keep you signed in and remember this choice.
           </p>
           <label htmlFor={analyticsId} className="flex min-h-[44px] cursor-pointer items-center gap-3 text-base text-surface-900 dark:text-surface-50">
-            <input id={analyticsId} type="checkbox" checked={analyticsOn} onChange={(e) => setAnalyticsOn(e.target.checked)} />
+            <input className={focusRing} id={analyticsId} type="checkbox" checked={analyticsOn} onChange={(e) => setAnalyticsOn(e.target.checked)} />
             <span><span className="font-semibold">Analytics:</span> Google Analytics counts visits. Optional.</span>
           </label>
           <div className="flex flex-wrap gap-3">
@@ -158,7 +158,7 @@ export default function CookieBanner() {
           </div>
         </fieldset>
       ) : (
-        <div className="flex shrink-0 flex-wrap gap-3">
+        <div className="flex flex-wrap gap-3 lg:shrink-0">
           <button type="button" onClick={() => choose('accepted')} className={`${choiceClass} ${focusRing}`}>
             Accept all
           </button>
