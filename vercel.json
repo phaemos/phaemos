@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "python3 -m pip install --require-hashes -r requirements-docs.txt",
-  "buildCommand": "python3 -m mkdocs build --strict",
+  "buildCommand": "python3 -m mkdocs build --strict && python3 docs/overrides/check_site.py --no-browser --site site --out \"$(mktemp -d)\"",
   "outputDirectory": "site",
   "headers": [
     {

@@ -349,11 +349,23 @@ def check_search_index(site, term=SEARCH_TERM):
     except (re.error, TypeError):
         separator = r"[\s\-]+"  # the search plugin's default
 
+    if any(not isinstance(entry.get("location"), str) for entry in docs):
+        return done("a search result has no page location")
+
     def page(entry):
-        return str(entry.get("location") or "").split("#")[0]
+        return entry["location"].split("#")[0]
+
+    # an index can contain the right words even when the linked pages are missing from the build
+    pages = {page(entry) for entry in docs}
+    built = {
+        os.path.relpath(path, site).replace(os.sep, "/").removesuffix("index.html")
+        for path in glob.glob(os.path.join(site, "**", "index.html"), recursive=True)
+    }
+    for missing in sorted(pages - built):
+        failures.append(f"search points to a missing page at {missing or 'home'}")
 
     hits = sorted({page(d) for d in docs if term.lower() in index_words(d, separator)})
-    lines.append(f"- {len(docs)} entries over {len({page(d) for d in docs})} pages")
+    lines.append(f"- {len(docs)} entries over {len(pages)} pages")
     lines.append(f"- '{term}' stands as a word of its own on {len(hits)} pages: {', '.join(h or 'home' for h in hits[:5])}")
     return done(None if hits else f"the search index does not find '{term}'")
 
@@ -1027,10 +1039,14 @@ def main():
             ctx = new_context("light")
             pg = ctx.new_page()
             load(pg, PAGES["home"])
+
+            def switch_has_focus():
+                label = pg.evaluate("document.activeElement.getAttribute('aria-label') || ''")
+                return label.startswith("Switch to")
+
             for key in ("Enter", "Space"):
-                on = lambda: (pg.evaluate("document.activeElement.getAttribute('aria-label') || ''")).startswith("Switch to")
                 for _ in range(12):
-                    if on():
+                    if switch_has_focus():
                         break
                     pg.keyboard.press("Tab")
                 else:
@@ -1040,7 +1056,7 @@ def main():
                 pg.keyboard.press(key)
                 pg.wait_for_timeout(400)
                 after = pg.evaluate("document.body.dataset.mdColorScheme")
-                kept = pg.evaluate("(document.activeElement.getAttribute('aria-label') || '').startsWith('Switch to')")
+                kept = switch_has_focus()
                 lines.append(f"- {key}: {before} to {after}, focus stays on the switch {kept}")
                 if before == after or not kept:
                     fail(f"the theme switch does not work with {key} (changed {before != after}, focus kept {kept})")

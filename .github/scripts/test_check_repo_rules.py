@@ -302,7 +302,8 @@ def write_site(root, index=None, pages=None):
     if index is not None:
         (root / "search").mkdir(parents=True, exist_ok=True)
         (root / "search" / "search_index.json").write_text(index if isinstance(index, str) else json.dumps(index), encoding="utf-8")
-    for rel, body in (pages or {"index.html": "<p>Home</p>"}).items():
+    # every page GOOD_INDEX points to is built, since the check refuses results for missing pages
+    for rel, body in (pages or {"index.html": "<p>Home</p>", "api/index.html": "<p>API</p>"}).items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(body, encoding="utf-8")
     return root
@@ -342,7 +343,7 @@ class SiteChecks(unittest.TestCase):
                 self.assertTrue(failures, f"{shape!r} passed")
 
     def test_null_title_and_text_are_read_as_empty(self):
-        index = {"docs": [{"location": "", "title": None, "text": "telemetry"}, {"title": "x", "text": None}]}
+        index = {"docs": [{"location": "", "title": None, "text": "telemetry"}, {"location": "", "title": "x", "text": None}]}
         self.assertEqual(self.index_failures(index), [])
 
     def test_word_inside_a_longer_token_is_not_found(self):

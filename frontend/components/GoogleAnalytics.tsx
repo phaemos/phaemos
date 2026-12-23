@@ -7,6 +7,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   clearAnalyticsCookies,
   getServerConsent,
+  hasTemporaryChoice,
   readConsent,
   setAnalyticsDisabled,
   subscribeConsent,
@@ -42,12 +43,10 @@ export default function GoogleAnalytics() {
       tagLoaded.current = true;
       return;
     }
-    if (consent === 'declined') {
-      // a visitor who has declined must not keep the cookies of an earlier accept
+    if (consent === 'declined' || consent === 'unset') {
       clearAnalyticsCookies();
-      // the disable switch above is only a backstop: Google documents it for
-      // use before the tag loads. Reloading makes the tag simply absent.
-      if (tagLoaded.current) {
+      // reloading removes the tag but would lose a withdrawal held only in memory
+      if (tagLoaded.current && !hasTemporaryChoice()) {
         tagLoaded.current = false;
         window.location.reload();
       }

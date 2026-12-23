@@ -13,27 +13,27 @@ vi.mock('next/navigation', () => ({
 // onExpire when the token lapses and onError when the check fails. Its ref exposes reset(). Buttons stand in for
 // the visitor finishing the check, so a test can drive each callback.
 const reset = vi.fn();
+const TEST_SITE_KEY = crypto.randomUUID();
+const responseToken = crypto.randomUUID();
 vi.mock('@marsidev/react-turnstile', () => ({
-  Turnstile: ({ ref, siteKey, onSuccess, onExpire, onError }: {
+  Turnstile: ({ ref, siteKey, options, onSuccess, onExpire, onError }: {
     ref?: Ref<{ reset: () => void }>;
     siteKey: string;
+    options: { action: string };
     onSuccess?: (token: string) => void;
     onExpire?: () => void;
     onError?: () => void;
   }) => {
     useImperativeHandle(ref, () => ({ reset }));
     return (
-      <div data-testid="turnstile" data-sitekey={siteKey}>
-        <button type="button" onClick={() => onSuccess?.('fake-turnstile-token')}>Pass the check</button>
+      <div data-testid="turnstile" data-sitekey={siteKey} data-action={options.action}>
+        <button type="button" onClick={() => onSuccess?.(responseToken)}>Pass the check</button>
         <button type="button" onClick={() => onExpire?.()}>Expire the check</button>
         <button type="button" onClick={() => onError?.()}>Fail the check</button>
       </div>
     );
   },
 }));
-
-// cloudflare's published always-pass test site key: a public dummy value, never a real key
-const TEST_SITE_KEY = '1x00000000000000000000AA';
 
 function reply(status: number, body?: unknown): Response {
   return new Response(body === undefined ? null : JSON.stringify(body), {
@@ -115,6 +115,7 @@ describe('ContactForm', () => {
     it('renders the widget with the configured key', () => {
       render(<ContactForm />);
       expect(screen.getByTestId('turnstile').getAttribute('data-sitekey')).toBe(TEST_SITE_KEY);
+      expect(screen.getByTestId('turnstile').getAttribute('data-action')).toBe('contact');
     });
 
     it('keeps submit disabled until a token exists and again once it expires', async () => {
@@ -126,6 +127,31 @@ describe('ContactForm', () => {
       await user.click(screen.getByRole('button', { name: 'Expire the check' }));
       expect((send() as HTMLButtonElement).disabled).toBe(true);
       expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('announces progress and expiry during keyboard use', async () => {
+      render(<ContactForm />);
+      const user = userEvent.setup();
+      const status = screen.getByRole('status');
+      expect(send().getAttribute('aria-describedby')).toBe(status.id);
+      expect(status.textContent).toContain('Security check in progress');
+      screen.getByRole('button', { name: 'Pass the check' }).focus();
+      await user.keyboard('{Enter}');
+      expect(status.textContent).toContain('Security check complete');
+      await user.tab();
+      await user.keyboard('{Enter}');
+      expect(status.textContent).toContain('expired');
+      expect((send() as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('requires a fresh check after an unsuccessful send and keeps the draft', async () => {
+      const user = await submitWith(reply(422));
+      expect((send() as HTMLButtonElement).disabled).toBe(true);
+      expect((screen.getByLabelText(/^Subject/) as HTMLInputElement).value).toBe('Pump vibration');
+      await user.click(send());
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await user.click(screen.getByRole('button', { name: 'Pass the check' }));
+      expect((send() as HTMLButtonElement).disabled).toBe(false);
     });
 
     it('announces a failed check and keeps submit disabled', async () => {
@@ -163,7 +189,7 @@ describe('ContactForm', () => {
       expect(url).toBe('http://api.test/api/v1/contact');
       expect(init.method).toBe('POST');
       expect(init.headers).toEqual({ 'Content-Type': 'application/json' });
-      expect(JSON.parse(init.body).turnstile_token).toBe('fake-turnstile-token');
+      expect(JSON.parse(init.body).turnstile_token).toBe(responseToken);
       return user;
     }
 
@@ -257,6 +283,8 @@ describe('ContactForm', () => {
       await user.click(screen.getByRole('button', { name: 'Pass the check' }));
       await user.click(send());
       expect((await screen.findByRole('alert')).textContent).toContain('Could not reach the server');
+      expect(reset).toHaveBeenCalledTimes(1);
+      expect((send() as HTMLButtonElement).disabled).toBe(true);
       expectReadyToSendAgain();
     });
 

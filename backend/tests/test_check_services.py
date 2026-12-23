@@ -201,7 +201,10 @@ _TURNSTILE_STATES = {
 
 @pytest.mark.parametrize(
     ("turnstile", "environment"),
-    [(True, "production"), (True, "development"), (False, "development"), (False, "production"), (False, "staging")],
+    [
+        (True, "production"), (True, "staging"), (True, "development"),
+        (False, "development"), (False, "production"), (False, "staging"),
+    ],
 )
 def test_the_turnstile_line_agrees_with_the_contact_route(services, capsys, client, monkeypatch, turnstile, environment):
     services(turnstile=turnstile, environment=environment, database=True)
@@ -210,7 +213,7 @@ def test_the_turnstile_line_agrees_with_the_contact_route(services, capsys, clie
 
     def cloudflare(request):
         checks.append(request)
-        return httpx.Response(200, json={"success": True})
+        return httpx.Response(200, json={"success": True, "action": "contact"})
 
     monkeypatch.setattr(
         contact.httpx, "AsyncClient", lambda *a, **k: real_client(*a, **{**k, "transport": httpx.MockTransport(cloudflare)})
@@ -218,8 +221,9 @@ def test_the_turnstile_line_agrees_with_the_contact_route(services, capsys, clie
     monkeypatch.setattr(contact, "_send_email", lambda payload: True)
     res = client.post(
         "/api/v1/contact",
-        json={"name": "Jane", "email": "jane@example.com", "subject": "Hi", "message": "Hello", "turnstile_token": "t"},
+        json={"name": "Jane", "email": "jane@example.com", "subject": "Hi", "message": "Hello", "turnstile_token": secrets.token_urlsafe()},
     )
+    assert len(checks) == int(turnstile)
     if res.status_code == 503:
         route = "refused"
     else:
