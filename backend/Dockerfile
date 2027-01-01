@@ -3,7 +3,7 @@
 # with a new digest: Dependabot proposes one monthly. To refresh it by hand:
 # docker buildx imagetools inspect python:3.12-slim prints the current digest. Put it here, build
 # and release it as a signed tag (docs/deployment.md, Section 6)
-FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+FROM python:3.12-slim@sha256:df5f432ededef71dda688441d1e57f631b2427541ac6cce5cf65da41745d3f76
 
 # the webhook address check relies on the ipaddress module's is_global tables as fixed in
 # Python 3.12.4 (6to4 and several reserved ranges were wrong before). The 3.12-slim tag follows
