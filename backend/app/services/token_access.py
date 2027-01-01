@@ -134,15 +134,15 @@ def iter_routes(app):
     """Every route the app serves, with its full path and the dependencies it really has.
 
     Newer FastAPI does not flatten an included router: `app.routes` holds the router and a request's `scope["route"]` is the
-    original route with no prefix. This walks the included routers and yields, for each route, an object with the full
-    `path_format`, `dependant`, `methods`, `response_model` and the rest (an APIRoute or its effective copy). Older FastAPI
-    flattens and then this yields the routes as they are.
+    original route with no prefix. This asks each included router for its effective routes and yields, for each route, an
+    object with the full `path_format`, `dependant`, `methods`, `response_model` and the rest (an APIRoute or its effective
+    copy). Older FastAPI flattens and then this yields the routes as they are.
     """
     def walk(items):
         for item in items:
-            children = item.effective_candidates() if hasattr(item, "effective_candidates") else None
-            if children is not None:
-                yield from walk(children)
+            # effective_candidates() is no use here: since FastAPI 0.169 it leaves the dependencies out until a path matches
+            if hasattr(item, "effective_route_contexts"):
+                yield from item.effective_route_contexts()
             else:
                 yield item
 
